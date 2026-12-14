@@ -12,7 +12,7 @@ tasks:
       - go test ./...
 
   test:integration:
-    desc: Verify metadata in the image built by the released wrapper
+    desc: Verify metadata in the image built by the candidate wrapper
     env:
       CI_SMOKE_IMAGE: "{{.ROOT_DIR}}/.smoke-image"
     cmds:

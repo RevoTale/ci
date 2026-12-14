@@ -1,0 +1,96 @@
+package release
+
+import (
+	"errors"
+	"os"
+	"testing"
+)
+
+func TestUntrustedEventsCannotRelease(t *testing.T) {
+	prepareCheckWorkspace(t)
+	t.Setenv("CI_COMMIT_REF", "refs/heads/main")
+
+	for _, event := range []string{"pull_request", "manual", "cron", "pull_request_closed"} {
+		t.Setenv("CI_PIPELINE_EVENT", event)
+
+		for _, step := range []string{mainStep, publishStep, sealStep, planStep, recordStep, versionStep, stageStep} {
+			if allowedStep(step) {
+				t.Fatalf("%s allowed on %s", step, event)
+			}
+		}
+	}
+}
+
+func TestProtectedEvents(t *testing.T) {
+	prepareCheckWorkspace(t)
+	t.Setenv("CI_COMMIT_REF", "refs/heads/main")
+
+	if !allowedStep(mainStep) || allowedStep(publishStep) || allowedStep(stageStep) {
+		t.Fatal("incorrect main operations")
+	}
+
+	t.Setenv(checkBranch, "next-release/main")
+	t.Setenv("CI_COMMIT_REF", "refs/heads/next-release/main")
+
+	if allowedStep(mainStep) || allowedStep(publishStep) || !allowedStep(sealStep) || !allowedStep(stageStep) {
+		t.Fatal("incorrect release branch operations")
+	}
+}
+
+func TestTagEvent(t *testing.T) {
+	prepareCheckWorkspace(t)
+	t.Setenv("CI_COMMIT_REF", "refs/heads/main")
+	t.Setenv("CI_PIPELINE_EVENT", "tag")
+	t.Setenv(tagEnv, githubTag)
+
+	if allowedStep(publishStep) {
+		t.Fatal("accepted a tag event with branch ref")
+	}
+
+	t.Setenv("CI_COMMIT_REF", "refs/tags/"+githubTag)
+
+	if !allowedStep(publishStep) || allowedStep(mainStep) || allowedStep(stageStep) {
+		t.Fatal("tag event may only publish")
+	}
+}
+
+func TestCandidateMetadata(t *testing.T) {
+	prepareCheckWorkspace(t)
+	writeCycleNotes(t)
+	t.Setenv(checkBranch, "next-release/main")
+	t.Setenv("CI_COMMIT_REF", "refs/heads/next-release/main")
+
+	if err := Run(t.Context(), []string{versionStep}); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(".uci/version.env")
+	if err != nil || string(data) != "CI_COMMIT_TAG=v0.1.9\nCI_COMMIT_REF=refs/tags/v0.1.9\n" {
+		t.Fatalf("unexpected candidate metadata %s, %v", data, err)
+	}
+
+	if err = Run(t.Context(), []string{stageStep}); !errors.Is(err, errStep) {
+		t.Fatalf("accepted missing image: %v", err)
+	}
+}
+
+func TestImageSnapshot(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	if err := os.Mkdir(workDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string]string{"buildx": retiredHash}
+	if verifiedSnapshot(want) {
+		t.Fatal("accepted missing snapshot")
+	}
+
+	if err := os.WriteFile(snapshotPath, []byte(`{"buildx":"`+retiredHash+`"}`), assetMode); err != nil {
+		t.Fatal(err)
+	}
+
+	if !verifiedSnapshot(want) || verifiedSnapshot(map[string]string{"buildx": "changed"}) {
+		t.Fatal("candidate changed during smoke")
+	}
+}

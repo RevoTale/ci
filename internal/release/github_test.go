@@ -1,0 +1,242 @@
+package release
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const (
+	testTagRefs     = "/git/refs"
+	githubTag       = "v0.1.9"
+	githubTree      = "9173489dd37f4697a6a444c74865eb68f2773393"
+	githubHash      = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+	githubRefPath   = "/git/ref/tags/" + githubTag
+	githubDraft     = `{"id":15,"draft":true,"tag_name":"v0.1.9","body":"notes"}`
+	githubPublished = `{"id":15,"draft":false,"tag_name":"v0.1.9","body":"notes"}`
+	githubUploaded  = `{"name":"cli","state":"uploaded","digest":"sha256:` + githubHash + `"}`
+	githubPullJSON  = `{"number":15,"head":{"ref":"next-release/main","sha":"` + head +
+		`","repo":{"full_name":"RevoTale/ci"}},"base":{"ref":"main","sha":"` + later +
+		`","repo":{"full_name":"RevoTale/ci"}}`
+	githubClosed = githubPullJSON + `,"merged":true,"state":"closed","merged_at":"2026-11-28T18:25:28Z",` +
+		`"merge_commit_sha":"` + merge + `"}`
+)
+
+type githubExchange struct {
+	method, path, response string
+}
+
+type githubTransport struct {
+	tb    *testing.T
+	steps []githubExchange
+}
+
+func githubFixture(t *testing.T, steps ...githubExchange) *GitHub {
+	t.Helper()
+
+	mock := &githubTransport{tb: t, steps: steps}
+
+	t.Cleanup(func() {
+		if len(mock.steps) != 0 {
+			t.Errorf("unconsumed requests: %v", mock.steps)
+		}
+	})
+
+	return &GitHub{Repo: testRepo, Base: testBase, Token: "fixture", transport: mock}
+}
+
+func (m *githubTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	m.tb.Helper()
+
+	path := strings.TrimPrefix(req.URL.Path, "/repos/RevoTale/ci")
+	if len(m.steps) == 0 || req.Method != m.steps[0].method || path != m.steps[0].path {
+		m.tb.Fatalf("unexpected %s %s", req.Method, path)
+	}
+
+	if req.Header.Get("Authorization") != "Bearer fixture" {
+		m.tb.Fatal("missing GitHub authorization")
+	}
+
+	step := m.steps[0]
+	m.steps = m.steps[1:]
+	m.checkBody(req, path)
+
+	code := http.StatusOK
+	if step.response == "" {
+		code = http.StatusNotFound
+	}
+
+	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(step.response))}, nil
+}
+
+func (m *githubTransport) checkBody(req *http.Request, path string) {
+	m.tb.Helper()
+
+	if req.Body == nil {
+		return
+	}
+
+	data, err := io.ReadAll(req.Body)
+	if err != nil {
+		m.tb.Fatal(err)
+	}
+
+	if err := req.Body.Close(); err != nil {
+		m.tb.Fatal(err)
+	}
+
+	switch path {
+	case testTagRefs:
+		if string(data) != `{"ref":"refs/tags/v0.1.9","sha":"`+merge+`"}` {
+			m.tb.Errorf("wrong ref target %s", data)
+		}
+	case "/releases/15/assets":
+		if req.URL.Host != "uploads.github.com" || req.URL.Query().Get("name") != "cli" || string(data) != "abc" {
+			m.tb.Errorf("wrong asset upload to %s: %s", req.URL, data)
+		}
+	}
+}
+
+func githubGet(path, response string) githubExchange {
+	return githubExchange{method: http.MethodGet, path: path, response: response}
+}
+
+func githubRef(sha string) githubExchange {
+	return githubGet(githubRefPath, `{"ref":"refs/tags/v0.1.9","object":{"type":"commit","sha":"`+sha+`"}}`)
+}
+
+func TestTagUsesActualMerge(t *testing.T) {
+	t.Parallel()
+
+	client := githubFixture(t,
+		githubGet("/commits/"+merge+"/pulls", "["+githubClosed+"]"),
+		githubGet("/pulls/15", githubClosed),
+		githubGet("/git/commits/"+merge, `{"sha":"`+merge+`","tree":{"sha":"`+githubTree+`"}}`),
+		githubGet(githubRefPath, ""),
+		githubExchange{http.MethodPost, testTagRefs, "{}"},
+		githubRef(merge),
+		githubRef(merge),
+	)
+
+	pull, err := client.Merged(t.Context(), merge)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	approved := Source{Repo: client.Repo, Base: client.Base, HeadSHA: head, Number: 15, Tree: githubTree}
+	for range 2 {
+		if err := pull.EnsureTag(t.Context(), client, approved, merge, githubTag); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRejectUnapprovedTag(t *testing.T) {
+	t.Parallel()
+
+	source := Source{Repo: testRepo, Base: testBase, HeadSHA: head, Number: 15, Tree: githubTree}
+	pull := Merge{Source: source, Merged: true, SHA: merge}
+
+	client := githubFixture(t)
+	if err := pull.EnsureTag(t.Context(), client, source, later, githubTag); !errors.Is(err, errUnverified) {
+		t.Fatalf("accepted a later merge: %v", err)
+	}
+
+	for _, tag := range []string{"", "main", "v1.2", "v1.2.3/other", "v01.2.3"} {
+		if err := pull.EnsureTag(t.Context(), client, source, merge, tag); !errors.Is(err, errInput) {
+			t.Errorf("accepted invalid tag %s: %v", tag, err)
+		}
+	}
+
+	source.Tree = later
+	if err := pull.EnsureTag(t.Context(), client, source, merge, githubTag); !errors.Is(err, errUnverified) {
+		t.Fatalf("accepted a different tree: %v", err)
+	}
+}
+
+func TestRejectUnmergedOrForeignPR(t *testing.T) {
+	t.Parallel()
+
+	for _, pull := range []string{
+		strings.Replace(githubClosed, `"merged":true`, `"merged":false`, 1),
+		strings.Replace(githubClosed, testRepo, "fork/ci", 1),
+		strings.Replace(githubClosed, merge, later, 1),
+	} {
+		client := githubFixture(t, githubGet("/commits/"+merge+"/pulls", "["+githubClosed+"]"),
+			githubGet("/pulls/15", pull))
+
+		if _, err := client.Merged(t.Context(), merge); !errors.Is(err, errUnverified) {
+			t.Errorf("unexpected result: %v", err)
+		}
+	}
+}
+
+func TestCandidateRejectsStaleBase(t *testing.T) {
+	t.Parallel()
+
+	client := githubFixture(t,
+		githubGet("/pulls", "["+githubPullJSON+`,"state":"open"}]`),
+		githubGet("/git/ref/heads/main", `{"ref":"refs/heads/main","object":{"type":"commit","sha":"`+later+`"}}`),
+		githubGet("/compare/"+later+"..."+head, `{"status":"diverged"}`),
+	)
+
+	if _, err := client.Candidate(t.Context(), head); !errors.Is(err, errUnverified) {
+		t.Fatalf("accepted a stale candidate: %v", err)
+	}
+}
+
+func TestFinishRelease(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "cli")
+	if err := os.WriteFile(path, []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	client := githubFixture(t,
+		githubRef(merge),
+		githubGet("/releases", "[]"),
+		githubExchange{http.MethodPost, "/releases", githubDraft},
+		githubGet("/releases/15/assets", "[]"),
+		githubExchange{http.MethodPost, "/releases/15/assets", githubUploaded},
+		githubRef(merge),
+		githubExchange{http.MethodPatch, "/releases/15", githubPublished},
+		githubRef(merge),
+		githubRef(merge),
+		githubGet("/releases", "["+githubPublished+"]"),
+		githubGet("/releases/15/assets", "["+githubUploaded+"]"),
+		githubRef(merge),
+	)
+
+	for range 2 {
+		if err := client.Finish(t.Context(), githubTag, merge, "notes", map[string]string{path: githubHash}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestConflictingAsset(t *testing.T) {
+	t.Parallel()
+
+	client := githubFixture(t, githubRef(merge), githubGet("/releases", "["+githubDraft+"]"),
+		githubGet("/releases/15/assets", fmt.Sprintf("[%s]", githubUploaded)))
+
+	err := client.Finish(t.Context(), githubTag, merge, "notes", map[string]string{"cli": strings.Repeat("0", 64)})
+	if !errors.Is(err, errAsset) {
+		t.Errorf("expected asset conflict, got %v", err)
+	}
+}
+
+func TestFinishRejectsMovedTag(t *testing.T) {
+	t.Parallel()
+
+	client := githubFixture(t, githubRef(later))
+	if err := client.Finish(t.Context(), githubTag, merge, "notes", nil); !errors.Is(err, errConflict) {
+		t.Errorf("expected moved tag to block publication, got %v", err)
+	}
+}

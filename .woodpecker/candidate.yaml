@@ -1,0 +1,56 @@
+when:
+  - event: push
+    branch: next-release/${CI_REPO_DEFAULT_BRANCH}
+
+depends_on: [image]
+
+concurrency:
+  group: uci-release
+  limit: 1
+
+steps:
+  - name: bootstrap
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    commands:
+      - go build -trimpath -o .uci/uci ./cmd/uci
+      - .uci/uci version
+
+  - name: snapshot
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    environment:
+      UCI_STORE_USERNAME: {from_secret: uci_reader_username}
+      UCI_STORE_PASSWORD: {from_secret: uci_reader_password}
+    commands: [.uci/uci snapshot]
+
+  # Private immutable candidate tags. Configure agent-side pull access.
+  - name: build-consumer
+    image: "${UCI_STORE:-registry.invalid/team/ci}/buildx:candidate-${CI_COMMIT_SHA}"
+    pull: true
+    settings:
+      env_file: .uci/version.env
+      context: tests/consumer
+      dockerfile: tests/consumer/Dockerfile
+      repo: ci-smoke
+      title: CI smoke
+      description: Buildx smoke test, native platform
+      authors: Liakhovskyi Vladyslav
+      licenses: MIT
+      labels:
+        - com.revotale.smoke=preserved
+      dry_run: true
+      output: type=oci,tar=false,dest=.smoke-image
+
+  # Inspect exported metadata without loading an image or publishing a fixture.
+  - name: inspect-consumer
+    image: "${UCI_STORE:-registry.invalid/team/ci}/base:candidate-${CI_COMMIT_SHA}"
+    pull: true
+    commands:
+      - task test:integration
+
+  - name: seal
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    environment:
+      UCI_TOKEN: {from_secret: uci_status_token}
+      UCI_STORE_USERNAME: {from_secret: uci_store_username}
+      UCI_STORE_PASSWORD: {from_secret: uci_store_password}
+    commands: [.uci/uci seal]

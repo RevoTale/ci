@@ -1,6 +1,6 @@
 # RevoTale CI
 
-Run your project’s checks in Woodpecker and publish its artifacts when you tag a release. Choose a workflow below and keep its YAML in your repository.
+Check PRs in Woodpecker. For releases, approve a tested candidate and publish its exact digests. Choose a workflow below and keep its YAML in your repository.
 
 [Migrate a repository](docs/migrate.md) ·
 [Dependency updates](docs/integrate-dependency-updates.md) ·
@@ -27,8 +27,6 @@ when:
   - event: [pull_request, manual]
   - event: push
     branch: ${CI_REPO_DEFAULT_BRANCH}
-  - event: tag
-    ref: refs/tags/v*
 
 steps:
   - name: lint
@@ -51,28 +49,19 @@ Add [optional steps](docs/optional-steps.md) for capabilities the project uses.
 
 ```mermaid
 flowchart TD
-    A["PR · main push · manual · v* tag"] --> L["task lint"]
-    A --> U["task test:unit"]
-    L --> T["artifact-test target · native platform"]
-    U --> T
-    T --> E{"Event"}
-    E -->|"PR / push / manual"| B["Build release target · native platform"]
-    E -->|"v* tag"| P["Build and publish · ARM64 + AMD64"]
+    A["PR checks + approval"] --> B["Isolated native build"]
+    B --> C["Merge to main"]
+    C --> D["Update one release PR"]
+    D --> E["Test and stage ARM64 + AMD64"]
+    E --> F["Consumer smoke and manifest digest"]
+    F --> G["Merge release PR"]
+    G --> H["Tag the GitHub merge SHA"]
+    H --> I["Copy by digest, verify, publish GitHub Release"]
 ```
 
-Checks use the builder's native platform. Only release publication builds
-ARM64 and AMD64. Additional check platforms are an explicit project choice.
-See [optional steps](docs/optional-steps.md) for integration tests and
-the Task workflow.
-
-Working-branch pushes do not duplicate PR checks. Each release tag runs
-its own checks before publishing. Other tags are ignored.
-
-Artifact checks run during the Dockerfile build. Both targets share
-the runtime stage; matching layers are reused through Buildx cache.
-
-Cache is shared between steps in one workflow. Persistent and
-cross-project caching require separate configuration.
+The examples run checks without publishing. To adopt promotion, follow
+[the release guide](docs/release.md). Version 0.1.8 has no `uci` command.
+Keep the existing pins until a release containing the controller passes smoke.
 
 [Real Dockerfile](images/go-task/Dockerfile) ·
 [Why tests live in Dockerfile targets](ARTIFACT_TESTING.md) ·
@@ -89,21 +78,10 @@ Both images support ARM64 and AMD64.
 
 ## Agent and credentials
 
-Use a dedicated CI machine and require approval for untrusted PRs.
-Allow the exact Buildx image used by the workflow: our wrapper needs
-the same builder privileges as the official plugin.
-
-| Secret | Used for | Allowed events |
-| --- | --- | --- |
-| `registry_username`, `registry_password` | Publishing images | `tag` |
-| `forge_token` | Release PRs and forge releases | Default-branch `push` |
-
-Registry credentials need push access. Forge credentials need repository
-contents and pull-request write access. Do not expose them to PR checks.
-
-In RevoTale/ci itself, merging a release PR triggers the tag and forge release after main checks pass.
-The tag pipeline publishes artifacts and verifies them for consumers.
-See [release flow](docs/release.md).
+Keep builder privileges on an isolated machine. Require approval for untrusted
+code before execution. PRs have no registry or publication credentials. See
+[the required server controls and secrets](docs/release.md#operator-setup)
+before enabling privileged builds or releases.
 
 ## Dependency updates
 

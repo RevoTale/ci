@@ -1,0 +1,30 @@
+when:
+  - event: tag
+    ref: refs/tags/v*
+
+steps:
+  # Local-only images built in docs/local-verification.md.
+  - name: build-consumer
+    image: "ghcr.io/revotale/ci/buildx:v0.0.0-local"
+    pull: false
+    depends_on: []
+    settings:
+      context: tests/consumer
+      dockerfile: tests/consumer/Dockerfile
+      repo: ci-smoke
+      title: CI smoke
+      description: Buildx smoke test, native platform
+      authors: Liakhovskyi Vladyslav
+      licenses: MIT
+      labels:
+        - com.revotale.smoke=preserved
+      dry_run: true
+      output: type=oci,tar=false,dest=.smoke-image
+
+  # Inspect exported metadata without loading an image or publishing a fixture.
+  - name: inspect-consumer
+    image: "ghcr.io/revotale/ci/base:v0.0.0-local"
+    pull: false
+    depends_on: [build-consumer]
+    commands:
+      - task test:integration

@@ -13,8 +13,8 @@ Keep other steps only when the project implements that capability.
 | `task test:integration` | Test interactions with services or other components. |
 | `task build` | Produce artifacts in the workspace, such as `dist/`. |
 | `task test:artifact` | Check the built artifacts without rebuilding them. |
-| `task publish` | Upload the tested artifacts. |
-| `task release` | Publish release information after upload succeeds. |
+| `uci seal` | Record tested files and image digests on the protected candidate push. |
+| `uci publish` | Promote approved artifacts on the matching Git tag. |
 
 Each project implements its own Task commands.
 CI does not discover them automatically; a configured but missing task fails.
@@ -25,8 +25,8 @@ flowchart LR
     U["unit"] --> B
     I["integration · optional"] -.-> B
     B --> A["test:artifact"]
-    A --> P["publish · tag only"]
-    P -.-> R["release · optional, tag only"]
+    A --> P["seal candidate"]
+    P -.-> R["publish · tag only"]
 ```
 
 Only lint and unit are mandatory. The diagram shows all optional capabilities.
@@ -51,24 +51,7 @@ Integration tests run once, in parallel with lint and unit tests.
 
 ## Add release publication
 
-For the Task workflow, add this step after `publish`:
-
-```yaml
-  - name: release
-    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
-    depends_on: [publish]
-    when:
-      - *release-tag
-    commands: [task release]
-```
-
-The `release-tag` anchor is already defined in the example.
-Provide the forge credentials expected by the task, for tag events only.
-
-This task publishes release information; it must not rebuild or upload
-the artifacts again. Artifact upload belongs to `publish`.
-
-For Docker workflows, depend on `publish-image` instead of `publish`.
+Use [the promotion guide](release.md#consumer-setup). Keep the examples free of production secrets.
 
 ## Keep checks in one place
 
@@ -96,19 +79,19 @@ flowchart LR
 ```
 
 Only validation is shared here. Keep each file artifact's
-build → test → publish steps in the same workflow so they share its files.
+build → test → seal steps in the same workflow so they share its files.
 
 Do not repeat the same check through both Task and a plugin.
 Check Task dependencies too: `build` must not rerun tests already completed
 by CI, and `publish` must not rebuild the tested artifact.
 
 PR, default-branch push and release-tag pipelines remain separate.
-There is no cross-pipeline reuse of successful checks.
+Protected pipelines can reuse matching [successful checks](release.md#reuse).
 
 ## Reuse event filters locally
 
 The examples define event mappings as YAML anchors and reuse them in `when`.
-Change the release-tag filter once per file.
+Keep the release tag filter in the publication workflow.
 
 Anchors do not cross file or repository boundaries. They reduce local
 duplication; they do not centrally enforce organization policy.
@@ -123,40 +106,21 @@ Add services required by integration tests.
 Steps in one workflow share workspace files, not installed packages or
 running processes. Separate workflows do not share the workspace.
 
-Add credentials only to the publishing steps that need them, with secrets
-available only to tag events. Use the environment names your tasks expect.
-The release version is available as `CI_COMMIT_TAG`.
+Scope [credentials](release.md#operator-setup) to their protected steps.
 
 ## Docker images
 
-Use the Buildx example for image builds, artifact checks and publication.
+Use the Buildx example for image builds and artifact checks.
 Do not duplicate these operations with Task steps.
 
 Artifact tests and non-release builds omit `platforms`, using the BuildKit
 builder's native platform. With our local builder, this is the CI agent's
 platform. A remote builder uses its own platform.
 
-Only tag publication sets `platforms: linux/arm64,linux/amd64`.
+Only the candidate build sets `platforms: linux/arm64,linux/amd64`.
 Testing additional platforms is opt-in: set `platforms` explicitly on the
 relevant check step. Building both release platforms does not run the
 artifact-test target on both.
 
 The Task example does not configure cross-compilation. Its commands own
 their build targets; keep checks native unless the project opts in.
-
-## Release preparation
-
-The examples run on an existing Git tag. They test and publish the commit
-that tag identifies. Using the shared images does not configure tagging.
-
-In a multi-workflow setup, replace `depends_on: [image]` in the release workflow
-with the names of the workflows that must pass on the default branch (for example,
-`depends_on: [validate]` if it runs all required checks).
-
-If your repository adopts [our ready-release-go workflow](../.woodpecker/release-pr.yaml),
-merging a release PR triggers tag and forge release creation after main checks.
-A concurrent merge can enter the tag after changelog approval. We accept this
-tradeoff. If your release must match the tested merge commit, create the tag
-at that commit's SHA instead.
-
-Use the tag-only `task release` step only for work the plugin does not already do.

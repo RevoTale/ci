@@ -1,0 +1,140 @@
+package release
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+)
+
+type candidateStore interface {
+	Resolve(ctx context.Context, repo, tag string) (string, error)
+	Get(ctx context.Context, repo, digest string) ([]byte, error)
+	Archive(ctx context.Context, repo, digest, tag, obsolete string) error
+}
+
+// Prepare writes the protected base first and the previous release PR head second.
+func (c Cycle) retire(ctx context.Context, current Source) error {
+	if current.HeadSHA != c.Commit || current.Tree != c.Tree || !commitSHA(c.Commit) {
+		return errUnverified
+	}
+
+	var tip changeCommit
+
+	if err := c.Forge.Do(ctx, http.MethodGet, "/git/commits/"+c.Commit, nil, &tip); err != nil {
+		return err
+	}
+
+	if !releaseUpdate(tip, current) {
+		return nil
+	}
+
+	base, old := tip.Parents[0].SHA, tip.Parents[1].SHA
+	if !commitSHA(old) || old == base || old == c.Commit {
+		return nil
+	}
+
+	return c.Forge.retirePrevious(ctx, c.Store, current, base, old)
+}
+
+func releaseUpdate(tip changeCommit, current Source) bool {
+	const parentCount = 2
+
+	version, generated := strings.CutPrefix(tip.Message, releaseTitle)
+
+	return len(tip.Parents) == parentCount && generated && ValidTag("v"+version) && tip.Tree.SHA == current.Tree
+}
+
+func (g *GitHub) retirePrevious(ctx context.Context, store candidateStore, current Source, base, old string) error {
+	hash, err := store.Resolve(ctx, planRepo, candidatePrefix+old)
+	if err != nil {
+		return fmt.Errorf("resolve prior release manifest: %w", err)
+	}
+
+	if hash == "" {
+		return nil
+	}
+
+	plan, err := priorManifest(ctx, store, hash)
+	if err != nil {
+		return err
+	}
+
+	prior := plan.Source
+	if prior.HeadSHA != old || prior.Number != current.Number ||
+		prior.Base != current.Base || prior.Repo != current.Repo {
+		return nil
+	}
+
+	if err = g.verifyUpdate(ctx, current, base, prior); err != nil {
+		return err
+	}
+
+	return archivePlan(ctx, store, plan, hash)
+}
+
+func priorManifest(ctx context.Context, store candidateStore, hash string) (Manifest, error) {
+	raw, err := store.Get(ctx, planRepo, hash)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("read prior release manifest: %w", err)
+	}
+
+	var plan Manifest
+
+	if err = json.Unmarshal(raw, &plan); err != nil {
+		return Manifest{}, fmt.Errorf("decode prior release manifest: %w", err)
+	}
+
+	return plan, nil
+}
+
+func (g *GitHub) verifyUpdate(ctx context.Context, current Source, base string, prior Source) error {
+	var commit changeCommit
+
+	if err := g.Do(ctx, http.MethodGet, "/git/commits/"+prior.HeadSHA, nil, &commit); err != nil {
+		return err
+	}
+
+	if !commitSHA(prior.Tree) || commit.Tree.SHA != prior.Tree || !strings.HasPrefix(commit.Message, releaseTitle) {
+		return errUnverified
+	}
+
+	if err := g.checkTip(ctx, current.Base, base); err != nil {
+		return err
+	}
+
+	active, err := g.Candidate(ctx, current.HeadSHA)
+	if err != nil {
+		return err
+	}
+
+	if active != current {
+		return errUnverified
+	}
+
+	return nil
+}
+
+func archivePlan(ctx context.Context, store candidateStore, plan Manifest, hash string) error {
+	old, obsolete := candidatePrefix+plan.Source.HeadSHA, "obsolete-"+plan.Source.HeadSHA
+
+	for repo, digest := range plan.Images {
+		if err := store.Archive(ctx, repo, digest, old, obsolete); err != nil {
+			return fmt.Errorf("retire image %s: %w", repo, err)
+		}
+	}
+
+	for path, file := range plan.Files {
+		if err := store.Archive(ctx, fileRepo(path), file.Digest, old, obsolete); err != nil {
+			return fmt.Errorf("retire file %s: %w", path, err)
+		}
+	}
+
+	// Keep the original manifest for retries until every referenced tag has moved.
+	if err := store.Archive(ctx, planRepo, hash, old, obsolete); err != nil {
+		return fmt.Errorf("retire manifest: %w", err)
+	}
+
+	return nil
+}
