@@ -16,6 +16,18 @@
   clear general-purpose value to users outside RevoTale.
 - Do not extract code merely to share it between our repositories.
 
+## Reviewing a CI change
+
+- Name who relies on the behavior and where it is controlled: this repository,
+  the consumer's workflow, or the Woodpecker server.
+- For a decision with a real tradeoff, explain when the strongest alternative
+  would work better. Use a concrete example.
+- Follow the affected path from its trigger to the result a consumer sees.
+  If the change affects publication, check what a retry does after a partial
+  failure. For example, does the release tag still resolve to the tested digest?
+- Report what you verified locally, what ran on the server, and what remains
+  untested. After a correction, recheck the affected example and instructions.
+
 # Decisions
 
 - Read DECISIONS.md before proposing or making changes.

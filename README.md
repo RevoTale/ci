@@ -135,8 +135,14 @@ exactly which steps change.
 
 ## For contributors and AI agents
 
+| What do you want to change? | Where to start |
+| --- | --- |
+| Checks in a consumer repository | Start with [examples](examples/) and the [migration guide](docs/migrate.md). Each consumer owns its workflow YAML. |
+| Tools shipped in the CI images | See the [Dockerfiles](images/) and [Task version](images/go-task/go.mod). For required labels, see the [Buildx wrapper](internal/buildx/) and its tests. |
+| How this repository builds and publishes | Read the [workflows](.woodpecker/) and the [release and retry procedure](docs/release.md). |
+| A CI rule | Read [why we chose it](DECISIONS.md). Check where it applies in the code, workflow or server settings. |
+
 Read [AGENTS.md](AGENTS.md) and [DECISIONS.md](DECISIONS.md) before proposing changes.
-For existing projects, follow the [migration guide](docs/migrate.md).
 To verify workflow changes without the server, use [local Woodpecker execution](docs/local-verification.md).
 
 Build shared functionality here. Propose extraction into

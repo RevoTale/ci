@@ -5,6 +5,7 @@ Current agreed decisions. Implementation may still be pending.
 | We do | Why |
 | --- | --- |
 | Show changes and get approval before editing. Commit and push only when requested. | We review the actual changes together. |
+| Review CI changes from the consumer's point of view and check the alternatives and failure cases in [the review guide](AGENTS.md#reviewing-a-ci-change). | We want each decision to be easy to understand and to hold up when checked from different sides. |
 | Keep workflow YAML in each repository. | Execution stays visible in Git without a server-side configuration extension or generator. |
 | Prefer official plugins, images and native configuration. | Keep dependencies and custom code small. No Bash helper scripts. |
 | Build shared functionality in `RevoTale/ci`. Extract to `woodpecker-toolkit` only when it helps other people too. | Sharing code between our own repos alone does not justify another dependency. |
