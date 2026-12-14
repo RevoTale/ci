@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.10](https://github.com/RevoTale/ci/releases/tag/v0.1.10) - 2026-12-14
+
+### ❤️ Thanks to all contributors! ❤️
+
+@l-you
+
+### Misc
+
+- docs(ci): guide contributors through CI changes and release retries [[#18](https://github.com/RevoTale/ci/pull/18)]
+
 ## [0.1.9](https://github.com/RevoTale/ci/releases/tag/v0.1.9) - 2026-11-14
 
 ### ❤️ Thanks to all contributors! ❤️
