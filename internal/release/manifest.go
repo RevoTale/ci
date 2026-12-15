@@ -2,12 +2,9 @@ package release
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"os"
@@ -299,38 +296,11 @@ func (c Cycle) collectArtifacts(ctx context.Context, plan *Manifest) error {
 		plan.Images[image] = hash
 	}
 
-	for _, path := range c.Files {
-		file, err := c.capture(ctx, path, ref)
-		if err != nil {
-			return err
-		}
-
-		plan.Files[path] = file
+	if len(c.Files) > 0 {
+		return c.collectFiles(ctx, plan)
 	}
 
 	return nil
-}
-
-func (c Cycle) capture(ctx context.Context, path, ref string) (File, error) {
-	if !filepath.IsLocal(path) {
-		return File{}, errInput
-	}
-
-	file, err := os.OpenInRoot(".", path)
-	if err != nil {
-		return File{}, fmt.Errorf("open artifact: %w", err)
-	}
-
-	hash := sha256.New()
-	_, copyErr := io.Copy(hash, file)
-
-	if err = errors.Join(copyErr, file.Close()); err != nil {
-		return File{}, fmt.Errorf("hash artifact: %w", err)
-	}
-
-	desc, err := c.Store.PushFile(ctx, fileRepo(path), ref, path)
-
-	return File{Digest: desc, SHA256: hex.EncodeToString(hash.Sum(nil))}, err
 }
 
 func (c Cycle) attest(ctx context.Context, hash string) error {

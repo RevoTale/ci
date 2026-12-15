@@ -133,14 +133,10 @@ func writeCycleNotes(t *testing.T) {
 }
 
 func TestSealRetry(t *testing.T) {
-	t.Chdir(t.TempDir())
-
-	if err := os.WriteFile(cycleFile, []byte(cycleData), assetMode); err != nil {
-		t.Fatal(err)
-	}
-
 	cycle, want := sealedCycle(t)
 	cycle.Commit = head
+	restoreCandidate(t, cycle)
+
 	cycle.Forge = githubFixture(t,
 		githubGet("/pulls", "["+githubPullJSON+`,"state":"open"}]`),
 		prepareHead(testBase, later),
