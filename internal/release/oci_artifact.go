@@ -189,7 +189,8 @@ func (r *Registry) PushFile(ctx context.Context, repo, tag, path string) (string
 
 	layer.Annotations = map[string]string{ocispec.AnnotationTitle: filepath.Base(path)}
 
-	return putArtifact(ctx, dst, tag, layer, file)
+	// The HTTP transport closes the request body. Keep ownership of file here.
+	return putArtifact(ctx, dst, tag, layer, io.NewSectionReader(file, 0, layer.Size))
 }
 
 func fileLayer(file *os.File) (ocispec.Descriptor, error) {
