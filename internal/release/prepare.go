@@ -330,7 +330,7 @@ func (g *GitHub) updateBranch(ctx context.Context, plan proposal, old string) (s
 		}
 
 		if tip.Tree.SHA == tree && len(tip.Parents) > 0 && tip.Parents[0].SHA == plan.base {
-			return old, nil
+			return old, g.checkDraftHead(ctx, plan.branch, old)
 		}
 
 		if len(parents) > 1 && !strings.HasPrefix(tip.Message, releaseTitle) {
@@ -339,6 +339,26 @@ func (g *GitHub) updateBranch(ctx context.Context, plan proposal, old string) (s
 	}
 
 	return g.writeBranch(ctx, plan, tree, parents, old)
+}
+
+// Commit statuses survive closing a PR, but the sealed manifest belongs to its
+// original PR number. Refuse to reuse that head for a replacement PR.
+func (g *GitHub) checkDraftHead(ctx context.Context, branch, tip string) error {
+	owner, _, _ := strings.Cut(g.Repo, "/")
+	query := url.Values{"state": {"closed"}, "base": {g.Base}, "head": {owner + ":" + branch}}
+
+	closed, err := githubList[githubPull](ctx, g, "/pulls?"+query.Encode())
+	if err != nil {
+		return fmt.Errorf("check previous release PRs: %w", err)
+	}
+
+	for _, pull := range closed {
+		if pull.Head.SHA == tip && g.releasePR(pull) {
+			return fmt.Errorf("%w: reopen release PR #%d or prepare a new revision", errUnexpectedBranch, pull.Number)
+		}
+	}
+
+	return nil
 }
 
 func (g *GitHub) writeBranch(

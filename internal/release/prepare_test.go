@@ -124,12 +124,32 @@ func TestPrepareRetryKeepsMatchingCommit(t *testing.T) {
 		githubGet("/compare/"+later+"..."+head, `{"status":"ahead","files":[{"filename":"CHANGELOG.md"}]}`),
 		githubGet("/git/commits/"+later, mainCommit),
 		githubExchange{http.MethodPost, "/git/trees", `{"sha":"` + githubTree + `"}`},
-		githubGet("/git/commits/"+head, same), prepareHead(testBase, later),
+		githubGet("/git/commits/"+head, same),
+		githubGet("/pulls", "["+strings.ReplaceAll(githubClosed, head, merge)+"]"), prepareHead(testBase, later),
 		githubGet("/pulls", "["+githubPullJSON+`,"state":"open"}]`), prepareHead(branch, head),
 		githubExchange{http.MethodPatch, "/pulls/15", "{}"},
 	)
 
 	if err := client.Prepare(t.Context(), later); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestClosedReleaseCannotPassItsStatusToAnotherPR(t *testing.T) {
+	t.Parallel()
+
+	plan := proposal{base: later, branch: "next-release/main", tag: githubTag}
+	closed := githubPullJSON + `,"state":"closed","merged":false}`
+	client := githubFixture(t,
+		githubGet("/compare/"+later+"..."+head, `{"status":"ahead","files":[{"filename":"CHANGELOG.md"}]}`),
+		cycleCommit(later),
+		githubExchange{http.MethodPost, "/git/trees", `{"sha":"` + githubTree + `"}`},
+		githubGet("/git/commits/"+head, `{"tree":{"sha":"`+githubTree+`"},"parents":[{"sha":"`+later+`"}]}`),
+		githubGet("/pulls", "["+closed+"]"),
+	)
+
+	_, err := client.updateBranch(t.Context(), plan, head)
+	if !errors.Is(err, errUnexpectedBranch) || !strings.Contains(err.Error(), "#15") {
+		t.Fatalf("expected recovery instructions for the closed PR, got %v", err)
 	}
 }

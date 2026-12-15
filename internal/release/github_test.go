@@ -32,8 +32,9 @@ type githubExchange struct {
 }
 
 type githubTransport struct {
-	tb    *testing.T
-	steps []githubExchange
+	tb          *testing.T
+	publication string
+	steps       []githubExchange
 }
 
 func githubFixture(t *testing.T, steps ...githubExchange) *GitHub {
@@ -67,8 +68,12 @@ func (m *githubTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	m.checkBody(req, path)
 
 	code := http.StatusOK
-	if step.response == "" {
+
+	switch step.response {
+	case "":
 		code = http.StatusNotFound
+	case "Bad Gateway":
+		code = http.StatusBadGateway
 	}
 
 	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(step.response))}, nil
@@ -91,6 +96,8 @@ func (m *githubTransport) checkBody(req *http.Request, path string) {
 	}
 
 	switch path {
+	case cycleRelease:
+		m.publication = string(data)
 	case testTagRefs:
 		if string(data) != `{"ref":"refs/tags/v0.1.9","sha":"`+merge+`"}` {
 			m.tb.Errorf("wrong ref target %s", data)
@@ -238,5 +245,83 @@ func TestFinishRejectsMovedTag(t *testing.T) {
 	client := githubFixture(t, githubRef(later))
 	if err := client.Finish(t.Context(), githubTag, merge, "notes", nil); !errors.Is(err, errConflict) {
 		t.Errorf("expected moved tag to block publication, got %v", err)
+	}
+}
+
+const githubStarter = `{"name":"cli","id":41,"size":0,"state":"starter","digest":null}`
+
+func TestRetryInterruptedUploadAfterAnotherRelease(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "cli")
+	if err := os.WriteFile(path, []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	assets := map[string]string{path: githubHash}
+	client := githubFixture(t,
+		githubRef(merge), githubGet(cycleReleases, "["+githubDraft+"]"), githubGet(cycleAssets, "[]"),
+		githubExchange{http.MethodPost, cycleAssets, "Bad Gateway"},
+		githubRef(merge), githubGet(cycleReleases, "["+githubDraft+`,{"tag_name":"v0.1.10","id":16}]`),
+		githubGet(cycleAssets, "["+githubStarter+"]"), githubExchange{http.MethodDelete, "/releases/assets/41", "{}"},
+		githubExchange{http.MethodPost, cycleAssets, githubUploaded}, githubRef(merge),
+		githubExchange{http.MethodPatch, cycleRelease, githubPublished}, githubRef(merge),
+	)
+
+	if err := client.Finish(t.Context(), githubTag, merge, "notes", assets); !errors.Is(err, errGitHub) {
+		t.Fatalf("expected a failed upload, got %v", err)
+	}
+
+	if err := client.Finish(t.Context(), githubTag, merge, "notes", assets); err != nil {
+		t.Fatal(err)
+	}
+
+	mock, ok := client.transport.(*githubTransport)
+	if !ok || !strings.Contains(mock.publication, `"make_latest":"false"`) {
+		t.Fatal("retry would displace v0.1.10 as latest")
+	}
+}
+
+func TestNoRemovalOfAmbiguousOrPublishedAssets(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct{ release, assets string }{
+		{githubPublished, githubStarter},
+		{githubDraft, strings.Replace(githubStarter, "cli", "other", 1)},
+		{githubDraft, strings.Replace(githubStarter, "41", "0", 1)},
+		{githubDraft, strings.Replace(githubStarter, `"size":0`, `"size":1`, 1)},
+		{githubDraft, strings.Replace(githubStarter, `"size":0,`, "", 1)},
+		{githubDraft, strings.Replace(githubStarter, "null", `"sha256:different"`, 1)},
+		{githubDraft, githubStarter + "," + githubUploaded},
+	} {
+		client := githubFixture(t, githubRef(merge), githubGet(cycleReleases, "["+test.release+"]"),
+			githubGet(cycleAssets, "["+test.assets+"]"))
+		err := client.Finish(t.Context(), githubTag, merge, "notes", map[string]string{"cli": githubHash})
+
+		if !errors.Is(err, errAsset) {
+			t.Fatalf("expected conflict for %s, got %v", test.assets, err)
+		}
+	}
+}
+
+func TestNewerStableRelease(t *testing.T) {
+	t.Parallel()
+
+	release := githubRelease{Tag: "v10.2.30"}
+
+	for _, other := range []githubRelease{
+		{Tag: "v11.0.0"}, {Tag: "v10.12.1"}, {Tag: "v10.2.31"},
+	} {
+		if !release.hasNewerStable(other) || other.hasNewerStable(release) {
+			t.Errorf("wrong order for %s and %s", release.Tag, other.Tag)
+		}
+	}
+
+	for _, other := range []githubRelease{
+		release, {Tag: "v11.0.0-rc.1"}, {Tag: "v11.0.0", Draft: true}, {Tag: "v11.0.0", Prerelease: true},
+	} {
+		if release.hasNewerStable(other) {
+			t.Errorf("unexpected newer release: %+v", other)
+		}
 	}
 }

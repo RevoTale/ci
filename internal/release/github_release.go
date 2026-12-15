@@ -15,15 +15,18 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 var errAsset = errors.New("release asset does not match the approved manifest")
 
 type githubRelease struct {
-	Tag   string `json:"tag_name"` //nolint:tagliatelle // GitHub REST field name.
-	Body  string
-	ID    int64
-	Draft bool
+	Tag        string `json:"tag_name"` //nolint:tagliatelle // GitHub REST field name.
+	Body       string
+	ID         int64
+	Draft      bool
+	Prerelease bool
+	makeLatest bool
 }
 
 func (r githubRelease) path() string {
@@ -32,6 +35,8 @@ func (r githubRelease) path() string {
 
 type githubAsset struct {
 	Name, Digest, State string
+	Size                *int64
+	ID                  int64
 }
 
 // Finish resumes a draft, verifies its exact set of files and publishes it last.
@@ -107,7 +112,7 @@ func (g *GitHub) findOrDraft(ctx context.Context, tag, sha, notes string) (githu
 
 	for _, item := range all {
 		if item.Tag == tag {
-			if release.ID != 0 || item.ID <= 0 || item.Body != notes {
+			if release.ID != 0 || item.ID <= 0 || item.Body != notes || item.Prerelease {
 				return githubRelease{}, fmt.Errorf("%w: conflicting release for %s", errConflict, tag)
 			}
 
@@ -115,11 +120,38 @@ func (g *GitHub) findOrDraft(ctx context.Context, tag, sha, notes string) (githu
 		}
 	}
 
-	if release.ID > 0 {
-		return release, nil
+	if release.ID == 0 {
+		release, err = g.draft(ctx, tag, sha, notes)
+		if err != nil {
+			return githubRelease{}, err
+		}
 	}
 
-	return g.draft(ctx, tag, sha, notes)
+	release.makeLatest = !slices.ContainsFunc(all, release.hasNewerStable)
+
+	return release, nil
+}
+
+// Stable tags have three decimal components with no leading zeroes.
+// Compare lengths before digits so a late v1.0.9 cannot displace v1.0.10.
+func (r githubRelease) hasNewerStable(other githubRelease) bool {
+	if other.Draft || other.Prerelease || !ValidTag(other.Tag) || !ValidTag(r.Tag) {
+		return false
+	}
+
+	current := strings.Split(r.Tag, ".")
+
+	for i, part := range strings.Split(other.Tag, ".") {
+		if len(part) != len(current[i]) {
+			return len(part) > len(current[i])
+		}
+
+		if part != current[i] {
+			return part > current[i]
+		}
+	}
+
+	return false
 }
 
 func (g *GitHub) draft(ctx context.Context, tag, sha, notes string) (githubRelease, error) {
@@ -130,7 +162,7 @@ func (g *GitHub) draft(ctx context.Context, tag, sha, notes string) (githubRelea
 		return githubRelease{}, err
 	}
 
-	if release.ID <= 0 || release.Tag != tag || release.Body != notes || !release.Draft {
+	if release.ID <= 0 || release.Tag != tag || release.Body != notes || !release.Draft || release.Prerelease {
 		return githubRelease{}, errGitHub
 	}
 
@@ -143,20 +175,19 @@ func (g *GitHub) syncAssets(ctx context.Context, release githubRelease, paths, a
 		return err
 	}
 
-	for _, asset := range present {
-		path, found := paths[asset.Name]
-		if !found || asset.Digest != "sha256:"+assets[path] || asset.State != "uploaded" {
-			return fmt.Errorf("%w: %s", errAsset, asset.Name)
-		}
-
-		delete(paths, asset.Name)
-	}
-
-	if len(paths) > 0 && !release.Draft {
-		return fmt.Errorf("%w: incomplete published release", errAsset)
+	starters, err := release.pendingAssets(present, paths, assets)
+	if err != nil {
+		return err
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(paths)) {
+		if id := starters[name]; id > 0 {
+			endpoint := "/releases/assets/" + strconv.FormatInt(id, 10)
+			if err := g.Do(ctx, http.MethodDelete, endpoint, nil, nil); err != nil {
+				return fmt.Errorf("remove interrupted upload %s: %w", name, err)
+			}
+		}
+
 		path := paths[name]
 		if err := g.uploadAsset(ctx, release, path, assets[path]); err != nil {
 			return err
@@ -164,6 +195,43 @@ func (g *GitHub) syncAssets(ctx context.Context, release githubRelease, paths, a
 	}
 
 	return nil
+}
+
+// Validate the entire draft before deleting any empty starter left by a 502.
+// Only the expected file names on this release are eligible for another upload.
+func (r githubRelease) pendingAssets(
+	present []githubAsset, paths, assets map[string]string,
+) (map[string]int64, error) {
+	starters := make(map[string]int64)
+
+	for _, asset := range present {
+		path, found := paths[asset.Name]
+		if !found || starters[asset.Name] != 0 {
+			return nil, fmt.Errorf("%w: %s", errAsset, asset.Name)
+		}
+
+		if r.Draft && asset.emptyStarter() {
+			starters[asset.Name] = asset.ID
+
+			continue
+		}
+
+		if err := asset.verify(asset.Name, assets[path]); err != nil {
+			return nil, err
+		}
+
+		delete(paths, asset.Name)
+	}
+
+	if len(paths) > 0 && !r.Draft {
+		return nil, fmt.Errorf("%w: incomplete published release", errAsset)
+	}
+
+	return starters, nil
+}
+
+func (asset githubAsset) emptyStarter() bool {
+	return asset.State == "starter" && asset.ID > 0 && asset.Size != nil && *asset.Size == 0 && asset.Digest == ""
 }
 
 func (g *GitHub) uploadAsset(ctx context.Context, release githubRelease, path, hash string) error {
@@ -225,7 +293,9 @@ func (asset githubAsset) verify(name, hash string) error {
 func (g *GitHub) publish(ctx context.Context, release githubRelease, sha string) error {
 	var result githubRelease
 
-	payload := map[string]any{"draft": false, "target_commitish": sha}
+	payload := map[string]any{
+		"draft": false, "target_commitish": sha, "make_latest": strconv.FormatBool(release.makeLatest),
+	}
 	if err := g.Do(ctx, http.MethodPatch, release.path(), payload, &result); err != nil {
 		return err
 	}
