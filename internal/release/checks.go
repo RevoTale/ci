@@ -31,23 +31,22 @@ type checkRecord struct {
 	data      []byte
 }
 
-func checkRecords(repo, tree, env string) ([]checkRecord, error) {
-	if repo == "" || !commitSHA(tree) || strings.TrimSpace(env) == "" {
-		return nil, errInput
+type checkStore interface {
+	Get(ctx context.Context, repo, tag string) ([]byte, error)
+	Put(ctx context.Context, repo, tag string, data []byte) (string, error)
+}
+
+func checkResult(repo, tree, env, name string) (checkRecord, error) {
+	if repo == "" || !commitSHA(tree) || strings.TrimSpace(env) == "" || (name != checkLint && name != checkUnit) {
+		return checkRecord{}, errInput
 	}
 
-	var records []checkRecord
-
-	for _, name := range []string{checkLint, checkUnit} {
-		data, err := json.Marshal([]string{"uci-success-v1", repo, name, tree, env, runtime.GOOS, runtime.GOARCH})
-		if err != nil {
-			return nil, fmt.Errorf("encode check record: %w", err)
-		}
-
-		records = append(records, checkRecord{name: name, tag: fmt.Sprintf("%x", sha256.Sum256(data)), data: data})
+	data, err := json.Marshal([]string{"uci-success-v1", repo, name, tree, env, runtime.GOOS, runtime.GOARCH})
+	if err != nil {
+		return checkRecord{}, fmt.Errorf("encode check record: %w", err)
 	}
 
-	return records, nil
+	return checkRecord{name: name, tag: fmt.Sprintf("%x", sha256.Sum256(data)), data: data}, nil
 }
 
 func protectedCheck(sha string) bool {
@@ -63,13 +62,13 @@ func checkMarker(name string) []byte {
 		os.Getenv("CI_PIPELINE_RERUNS")}, "/"))
 }
 
-// PlanChecks runs before both checks in a fresh, protected push workspace.
-func (g *GitHub) PlanChecks(ctx context.Context, registry *Registry, sha, tree, env string) error {
+// PlanCheck runs in a fresh workspace for a single protected matrix job.
+func (g *GitHub) PlanCheck(ctx context.Context, registry checkStore, sha, tree, env, name string) error {
 	if !protectedCheck(sha) {
 		return errUnverified
 	}
 
-	records, err := checkRecords(g.Repo, tree, env)
+	record, err := checkResult(g.Repo, tree, env, name)
 	if err != nil {
 		return err
 	}
@@ -80,11 +79,9 @@ func (g *GitHub) PlanChecks(ctx context.Context, registry *Registry, sha, tree, 
 
 	trusted := os.Getenv(checkBranch) == g.Base && os.Getenv(checkOwner) != "" && g.checkedPR(ctx, sha, tree)
 
-	for _, record := range records {
-		if trusted || record.cached(ctx, registry) {
-			if err := os.WriteFile(markerPath(record.name), checkMarker(record.name), assetMode); err != nil {
-				return fmt.Errorf("write check plan: %w", err)
-			}
+	if trusted || record.cached(ctx, registry) {
+		if err := os.WriteFile(markerPath(record.name), checkMarker(record.name), assetMode); err != nil {
+			return fmt.Errorf("write check plan: %w", err)
 		}
 	}
 
@@ -114,27 +111,25 @@ func freshCheckPlan() error {
 	return nil
 }
 
-func (r checkRecord) cached(ctx context.Context, registry *Registry) bool {
+func (r checkRecord) cached(ctx context.Context, registry checkStore) bool {
 	data, err := registry.Get(ctx, checkRepository, r.tag)
 
 	return err == nil && bytes.Equal(data, r.data)
 }
 
-// RecordChecks runs only when both check steps succeeded on the protected push.
-func (g *GitHub) RecordChecks(ctx context.Context, registry *Registry, sha, tree, env string) error {
+// RecordCheck runs only after the named check passed on a protected push.
+func (g *GitHub) RecordCheck(ctx context.Context, registry checkStore, sha, tree, env, name string) error {
 	if !protectedCheck(sha) {
 		return errUnverified
 	}
 
-	records, err := checkRecords(g.Repo, tree, env)
+	record, err := checkResult(g.Repo, tree, env, name)
 	if err != nil {
 		return err
 	}
 
-	for _, record := range records {
-		if _, err := registry.Put(ctx, checkRepository, record.tag, record.data); err != nil {
-			return err
-		}
+	if _, err := registry.Put(ctx, checkRepository, record.tag, record.data); err != nil {
+		return fmt.Errorf("record %s: %w", name, err)
 	}
 
 	return nil

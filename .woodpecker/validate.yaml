@@ -1,13 +1,13 @@
 variables:
-  - &protected
-    event: push
-    branch: ["${CI_REPO_DEFAULT_BRANCH}", "next-release/${CI_REPO_DEFAULT_BRANCH}"]
+  - &direct
+    event: [pull_request, manual]
 
 when:
   - event: pull_request
     evaluate: 'CI_COMMIT_SOURCE_BRANCH != "next-release/" + CI_REPO_DEFAULT_BRANCH'
   - event: manual
-  - *protected
+  - event: push
+    branch: ["${CI_REPO_DEFAULT_BRANCH}", "next-release/${CI_REPO_DEFAULT_BRANCH}"]
 
 labels:
   platform: linux/arm64
@@ -57,38 +57,17 @@ steps:
       # CI starts from a clean checkout; required updates must fail the check.
       - git diff --exit-code -- '*.go'
 
-  # Prepare the controller without credentials. Only protected pushes can read or record results.
-  - name: bootstrap
-    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
-    depends_on: [check-format-and-fixes]
-    commands:
-      - task uci:bootstrap
-
-  - name: plan
-    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
-    depends_on: [bootstrap]
-    when: [*protected]
-    environment:
-      UCI_TOKEN: {from_secret: uci_read_token}
-      UCI_STORE_USERNAME: {from_secret: uci_store_username}
-      UCI_STORE_PASSWORD: {from_secret: uci_store_password}
-    commands: [.uci/uci plan]
-
+  # Match the task environment of the protected checks without running PR-supplied UCI.
   - name: lint
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
-    depends_on: [bootstrap, {name: plan, optional: true}]
-    commands: [.uci/uci check lint]
+    depends_on: [check-format-and-fixes]
+    when: [*direct]
+    commands:
+      - env -i PATH="$${PATH}" HOME="$${HOME}" task lint
 
   - name: unit
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
-    depends_on: [bootstrap, {name: plan, optional: true}]
-    commands: [.uci/uci check unit]
-
-  - name: record
-    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
-    depends_on: [lint, unit, validate-workflows]
-    when: [*protected]
-    environment:
-      UCI_STORE_USERNAME: {from_secret: uci_store_username}
-      UCI_STORE_PASSWORD: {from_secret: uci_store_password}
-    commands: [.uci/uci record]
+    depends_on: [check-format-and-fixes]
+    when: [*direct]
+    commands:
+      - env -i PATH="$${PATH}" HOME="$${HOME}" task test:unit

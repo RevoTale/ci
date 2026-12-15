@@ -12,11 +12,12 @@ import (
 )
 
 const (
-	pullOpen       = "open"
-	approvedReview = "APPROVED"
-	changesReview  = "CHANGES_REQUESTED"
-	githubUser     = "User"
-	githubBot      = "Bot"
+	pullOpen        = "open"
+	approvedReview  = "APPROVED"
+	changesReview   = "CHANGES_REQUESTED"
+	dismissedReview = "DISMISSED"
+	githubUser      = "User"
+	githubBot       = "Bot"
 )
 
 type reviewer struct {
@@ -133,11 +134,8 @@ func (members reviewTeam) approvals(reviews []pullReview, pull githubPull, bot s
 		current := review.Commit == pull.Head.SHA
 
 		switch {
-		case user.isBot(bot):
-			automatic = current && review.State == approvedReview
-			if review.State == changesReview {
-				clearApprovals(votes)
-			}
+		case current && user.isBot(bot):
+			automatic = review.botDecision(votes, automatic)
 		case members.includes(user) && user.ID != pull.User.ID:
 			review.vote(votes, current)
 		}
@@ -150,6 +148,21 @@ func (members reviewTeam) approvals(reviews []pullReview, pull githubPull, bot s
 	}
 
 	return len(votes) > 0, automatic
+}
+
+func (review pullReview) botDecision(votes map[int64]bool, previous bool) bool {
+	switch review.State {
+	case approvedReview:
+		return true
+	case changesReview:
+		clearApprovals(votes)
+
+		return false
+	case dismissedReview:
+		return false
+	default:
+		return previous
+	}
 }
 
 func (user reviewer) isBot(login string) bool {
@@ -172,7 +185,7 @@ func (review pullReview) vote(votes map[int64]bool, current bool) {
 		if current {
 			votes[review.User.ID] = true
 		}
-	case "DISMISSED":
+	case dismissedReview:
 		delete(votes, review.User.ID)
 	}
 }

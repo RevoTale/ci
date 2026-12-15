@@ -1,0 +1,48 @@
+when:
+  - event: push
+    branch: ["${CI_REPO_DEFAULT_BRANCH}", "next-release/${CI_REPO_DEFAULT_BRANCH}"]
+
+depends_on: [validate]
+
+labels:
+  platform: linux/arm64
+
+# Each protected check has its own workspace and can record success even if its sibling fails.
+matrix:
+  CHECK: [lint, unit]
+
+concurrency:
+  group: uci-check-${CHECK}-${CI_COMMIT_SHA}
+  limit: 1
+
+variables:
+  - &install-uci 'false'
+
+steps:
+  - name: bootstrap
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    commands: [task uci:bootstrap]
+
+  - name: plan
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    environment:
+      UCI_TOKEN: {from_secret: uci_read_token}
+      UCI_STORE_USERNAME: {from_secret: uci_reader_username}
+      UCI_STORE_PASSWORD: {from_secret: uci_reader_password}
+    commands:
+      - *install-uci
+      - /tmp/uci plan ${CHECK}
+
+  - name: check
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    commands:
+      - .uci/uci check ${CHECK}
+
+  - name: record
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    environment:
+      UCI_STORE_USERNAME: {from_secret: uci_store_username}
+      UCI_STORE_PASSWORD: {from_secret: uci_store_password}
+    commands:
+      - *install-uci
+      - /tmp/uci record ${CHECK}

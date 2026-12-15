@@ -123,6 +123,30 @@ func TestReviewSupersession(t *testing.T) {
 	}
 }
 
+func TestOnlyCurrentBotDecisionsChangeApproval(t *testing.T) {
+	t.Parallel()
+
+	members := reviewTeam{1: true, 2: true}
+	pull := githubPull{User: reviewer{ID: 1}, Head: githubBranch{SHA: head}}
+	human := pullReview{User: reviewer{ID: 2, Type: githubUser}, Commit: head, State: approvedReview}
+	bot := pullReview{User: reviewer{ID: 3, Type: githubBot, Login: reviewBot}, Commit: head, State: approvedReview}
+	late, comment, dismissed := bot, bot, bot
+	late.Commit, late.State = later, changesReview
+	comment.State, dismissed.State = "COMMENTED", dismissedReview
+
+	if ok, _ := members.approvals([]pullReview{human, late}, pull, reviewBot); !ok {
+		t.Fatal("late review of a different commit revoked human approval")
+	}
+
+	if _, ok := members.approvals([]pullReview{bot, late, comment}, pull, reviewBot); !ok {
+		t.Fatal("a stale decision or a comment revoked current bot approval")
+	}
+
+	if _, ok := members.approvals([]pullReview{bot, dismissed}, pull, reviewBot); ok {
+		t.Fatal("accepted dismissed bot approval")
+	}
+}
+
 func TestReviewOrigins(t *testing.T) {
 	t.Parallel()
 

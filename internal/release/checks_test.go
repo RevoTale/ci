@@ -1,6 +1,7 @@
 package release
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
@@ -17,27 +18,82 @@ const (
 func TestCheckKeys(t *testing.T) {
 	t.Parallel()
 
-	records, err := checkRecords(testRepo, githubTree, checkEnv)
-	if err != nil || len(records) != 2 || records[0].tag == records[1].tag {
-		t.Fatalf("expected distinct lint and unit records, got %v, %v", records, err)
+	record, err := checkResult(testRepo, githubTree, checkEnv, checkLint)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	for _, input := range [][3]string{
-		{testRepo, githubTree, checkEnv},
-		{"different/repo", githubTree, checkEnv},
-		{testRepo, later, checkEnv},
-		{testRepo, githubTree, "digest-2"},
+	for _, input := range [][4]string{
+		{testRepo, githubTree, checkEnv, checkLint},
+		{"different/repo", githubTree, checkEnv, checkLint},
+		{testRepo, later, checkEnv, checkLint},
+		{testRepo, githubTree, "digest-2", checkLint},
+		{testRepo, githubTree, checkEnv, checkUnit},
 	} {
-		got, err := checkRecords(input[0], input[1], input[2])
+		got, err := checkResult(input[0], input[1], input[2], input[3])
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		for i, record := range records {
-			if (got[i].tag == record.tag) != (input == [3]string{testRepo, githubTree, checkEnv}) {
-				t.Fatalf("unexpected reuse for %v", input)
-			}
+		if (got.tag == record.tag) != (input == [4]string{testRepo, githubTree, checkEnv, checkLint}) {
+			t.Fatalf("unexpected reuse for %v", input)
 		}
+	}
+}
+
+type passedChecks map[string][]byte
+
+func (store passedChecks) Get(_ context.Context, repo, tag string) ([]byte, error) {
+	return store[repo+"/"+tag], nil
+}
+
+func (store passedChecks) Put(_ context.Context, repo, tag string, data []byte) (string, error) {
+	store[repo+"/"+tag] = data
+
+	return tag, nil
+}
+
+func TestRetryReusesOnlyTheSuccessfulCheck(t *testing.T) {
+	prepareCheckWorkspace(t)
+
+	client := githubFixture(t)
+	store := make(passedChecks)
+
+	if err := client.RecordCheck(t.Context(), store, merge, githubTree, checkEnv, checkLint); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{checkUnit, checkLint} {
+		prepareCheckWorkspace(t)
+		t.Setenv(checkBranch, "next-release/main")
+		t.Setenv("CI_PIPELINE_RERUNS", "1")
+
+		if err := client.PlanCheck(t.Context(), store, merge, githubTree, checkEnv, name); err != nil {
+			t.Fatal(err)
+		}
+
+		if skipCheck(name) != (name == checkLint) {
+			t.Fatalf("wrong decision after a failed unit job for %s", name)
+		}
+	}
+}
+
+func TestCannotCertifyUnknownOrUntrustedChecks(t *testing.T) {
+	prepareCheckWorkspace(t)
+
+	client := githubFixture(t)
+	store := make(passedChecks)
+	err := client.RecordCheck(t.Context(), store, merge, githubTree, checkEnv, "unknown")
+
+	if !errors.Is(err, errInput) {
+		t.Fatalf("accepted unknown check: %v", err)
+	}
+
+	t.Setenv("CI_PIPELINE_EVENT", "pull_request")
+	err = client.RecordCheck(t.Context(), store, merge, githubTree, checkEnv, checkUnit)
+
+	if !errors.Is(err, errUnverified) || len(store) != 0 {
+		t.Fatalf("untrusted check wrote a result: %v", err)
 	}
 }
 
@@ -110,12 +166,12 @@ func TestPlanVerifiedMerge(t *testing.T) {
 			checkURL+`","state":"success","context":"`+checkContext+`"}]`),
 	)
 
-	if err := client.PlanChecks(t.Context(), nil, merge, githubTree, checkEnv); err != nil {
+	if err := client.PlanCheck(t.Context(), nil, merge, githubTree, checkEnv, checkUnit); err != nil {
 		t.Fatal(err)
 	}
 
-	if !skipCheck(checkLint) || !skipCheck(checkUnit) || !errors.Is(freshCheckPlan(), errUnverified) {
-		t.Fatal("expected both check markers and rejection of pre-existing markers")
+	if skipCheck(checkLint) || !skipCheck(checkUnit) || !errors.Is(freshCheckPlan(), errUnverified) {
+		t.Fatal("expected only the requested marker and rejection of pre-existing markers")
 	}
 
 	t.Setenv("CI_PIPELINE_EVENT", "pull_request")
