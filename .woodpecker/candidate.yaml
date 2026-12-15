@@ -1,0 +1,71 @@
+labels:
+  platform: linux/arm64
+
+variables:
+  - &install-uci >-
+    install -m 0500 .uci/uci /tmp/uci &&
+    echo 'b1e3459939786ab0db4dbf361af7e1652e14f56a90d1d376c14ebeb538ce0ecf  /tmp/uci' | sha256sum --check -
+
+when:
+  - event: push
+    branch: next-release/${CI_REPO_DEFAULT_BRANCH}
+
+depends_on: [image]
+
+concurrency:
+  group: uci-release
+  limit: 1
+
+steps:
+  - name: bootstrap
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    commands:
+      - task uci:bootstrap
+      - *install-uci
+      - /tmp/uci version
+
+  - name: snapshot
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    environment:
+      UCI_STORE: "${UCI_REGISTRY}/revotale/ci"
+      UCI_STORE_USERNAME: {from_secret: uci_reader_username}
+      UCI_STORE_PASSWORD: {from_secret: uci_reader_password}
+    commands:
+      - *install-uci
+      - /tmp/uci snapshot
+
+  # Private immutable candidate tags. Configure agent-side pull access.
+  - name: build-consumer
+    image: "${UCI_REGISTRY:-registry.invalid}/revotale/ci/buildx:candidate-${CI_COMMIT_SHA}"
+    pull: true
+    settings:
+      env_file: .uci/version.env
+      context: tests/consumer
+      dockerfile: tests/consumer/Dockerfile
+      repo: ci-smoke
+      title: CI smoke
+      description: Buildx smoke test, native platform
+      authors: Liakhovskyi Vladyslav
+      licenses: MIT
+      labels:
+        - com.revotale.smoke=preserved
+      dry_run: true
+      output: type=oci,tar=false,dest=.smoke-image
+
+  # Inspect exported metadata without loading an image or publishing a fixture.
+  - name: inspect-consumer
+    image: "${UCI_REGISTRY:-registry.invalid}/revotale/ci/base:candidate-${CI_COMMIT_SHA}"
+    pull: true
+    commands:
+      - task test:integration
+
+  - name: seal
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    environment:
+      UCI_TOKEN: {from_secret: uci_status_token}
+      UCI_STORE: "${UCI_REGISTRY}/revotale/ci"
+      UCI_STORE_USERNAME: {from_secret: uci_store_username}
+      UCI_STORE_PASSWORD: {from_secret: uci_store_password}
+    commands:
+      - *install-uci
+      - /tmp/uci seal

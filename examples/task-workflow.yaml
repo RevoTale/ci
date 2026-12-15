@@ -1,22 +1,12 @@
-# Choose this workflow for file artifacts.
+# File checks only. For candidate promotion see docs/release.md.
 # It already includes lint and unit tests.
 # Use project-specific images when Go and Task are not enough.
 variables:
   - &pr-and-manual
     event: [pull_request, manual]
 
-  - &default-branch-push
-    event: push
-    branch: ${CI_REPO_DEFAULT_BRANCH}
-
-  - &release-tag
-    event: tag
-    ref: refs/tags/v*
-
 when:
   - *pr-and-manual
-  - *default-branch-push
-  - *release-tag
 
 steps:
   - name: lint
@@ -40,12 +30,3 @@ steps:
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
     depends_on: [build]
     commands: [task test:artifact]
-
-  # Upload the tested files; do not rebuild them.
-  # Add destination-specific secrets here, available only to tag events.
-  - name: publish
-    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
-    depends_on: [artifact]
-    when:
-      - *release-tag
-    commands: [task publish]

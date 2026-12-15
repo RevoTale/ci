@@ -2,3 +2,4 @@
 .build-cache
 .smoke-image
 .registry-auth
+.uci

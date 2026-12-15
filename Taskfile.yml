@@ -1,6 +1,15 @@
 version: "3"
 
 tasks:
+  uci:bootstrap:
+    desc: Build a reproducible controller for the first release
+    env:
+      CGO_ENABLED: "0"
+    cmds:
+      - mkdir -m 700 .uci
+      - go build -mod=readonly -buildvcs=false -trimpath -o .uci/uci ./cmd/uci
+      - sha256sum .uci/uci
+
   lint:
     desc: Check Go code and formatting
     cmds:
@@ -12,7 +21,7 @@ tasks:
       - go test ./...
 
   test:integration:
-    desc: Verify metadata in the image built by the released wrapper
+    desc: Verify metadata in the image built by the candidate wrapper
     env:
       CI_SMOKE_IMAGE: "{{.ROOT_DIR}}/.smoke-image"
     cmds:

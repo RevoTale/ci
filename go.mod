@@ -10,7 +10,10 @@ tool (
 require (
 	codeberg.org/woodpecker-plugins/plugin-docker-buildx v1.0.2-0.20260924231902-333eea4b2893
 	github.com/joho/godotenv v1.5.1
+	github.com/opencontainers/go-digest v1.0.0
+	github.com/opencontainers/image-spec v1.1.1
 	github.com/urfave/cli/v3 v3.14.0
+	oras.land/oras-go/v2 v2.7.1
 )
 
 require (
@@ -312,7 +315,7 @@ require (
 	golang.org/x/mod v0.42.0 // indirect
 	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
-	golang.org/x/sync v0.24.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/term v0.47.0 // indirect
 	golang.org/x/text v0.43.0 // indirect

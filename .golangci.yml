@@ -21,6 +21,11 @@ linters:
           allow:
             - $gostd
             - github.com/RevoTale/ci/internal/buildx
+            - github.com/RevoTale/ci/internal/candidate
+            - github.com/RevoTale/ci/internal/release
+            - github.com/opencontainers/go-digest
+            - github.com/opencontainers/image-spec/specs-go
+            - oras.land/oras-go/v2
             - codeberg.org/woodpecker-plugins/plugin-docker-buildx/plugin
             - github.com/joho/godotenv
             - github.com/urfave/cli/v3

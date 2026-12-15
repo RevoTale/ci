@@ -11,12 +11,10 @@ at the active daemon:
 export WOODPECKER_BACKEND_DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
 ```
 
-CLI 3.19.0 exposes `--repo`, but its metadata loader reads `repo-name` instead.
-Supply repository variables explicitly with the native `--env` flags below;
-otherwise `${CI_REPO_NAME}` expands to an empty title locally. This does not
-require changing the workflow or weakening required metadata.
-See the pinned [flag definitions](https://github.com/woodpecker-ci/woodpecker/blob/v3.19.0/cli/exec/flags.go)
-and [metadata loader](https://github.com/woodpecker-ci/woodpecker/blob/v3.19.0/cli/exec/metadata.go).
+Use Woodpecker CLI 3.21.0 for workflow concurrency groups. Pass repository
+variables explicitly for the metadata labels. Run `task test:unit` and
+`task lint` in the Dev Container. The release tests use GitHub and OCI
+fixtures and cannot publish to a real registry.
 
 ## PR checks
 
@@ -27,7 +25,7 @@ woodpecker-cli --disable-update-check exec \
   --env CI_REPO=RevoTale/ci --env CI_REPO_NAME=ci --env CI_REPO_OWNER=RevoTale \
   --pipeline-event pull_request \
   --commit-sha "$(git rev-parse HEAD)" \
-  --plugins-privileged woodpeckerci/plugin-docker-buildx:6.1.2@sha256:d26b69cbe748b8a219c707e7889d5ffb3f9214bc3c480c30fe857ff85954267c \
+  --plugins-privileged ghcr.io/revotale/ci/buildx:v0.1.8@sha256:bbd7e0a849e2e87c6e1bbecc6f8caf7fae0849b84b7e6abab34af07f9b1657b9 \
   .woodpecker
 ```
 
@@ -45,16 +43,13 @@ docker buildx build --load --target release \
   --tag ghcr.io/revotale/ci/buildx:v0.0.0-local .
 docker buildx build --load --target release \
   --file images/go-task/Dockerfile \
-  --tag ghcr.io/revotale/ci/base:v0.0.0-local images/go-task
+  --tag ghcr.io/revotale/ci/base:v0.0.0-local .
 ```
 
-Reuse the release smoke workflow. Disable registry pulls for those local tags
-and remove its dependency on the image workflow, which was checked separately:
+Use the local-only [smoke fixture](../tests/consumer/smoke.yaml).
+The tag workflow can write releases and is unsuitable for a smoke test.
 
 ```sh
-sed '/^depends_on: \[image\]$/d; s/pull: true/pull: false/' \
-  .woodpecker/release.yaml > /tmp/ci-local-consumer-smoke.yaml
-
 woodpecker-cli --disable-update-check exec \
   --local --repo-path "$PWD" --backend-engine docker --timeout 10m \
   --repo RevoTale/ci --pipeline-event tag \
@@ -62,7 +57,7 @@ woodpecker-cli --disable-update-check exec \
   --commit-ref refs/tags/v0.0.0-local \
   --commit-sha "$(git rev-parse HEAD)" \
   --plugins-privileged ghcr.io/revotale/ci/buildx:v0.0.0-local \
-  /tmp/ci-local-consumer-smoke.yaml
+  tests/consumer/smoke.yaml
 ```
 
 The synthetic tag is pipeline metadata; this does not create a Git tag or

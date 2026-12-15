@@ -1,16 +1,8 @@
-# Choose this workflow for Docker images.
+# Native Docker checks only. For candidate promotion see docs/release.md.
 # It already includes lint and unit tests.
 variables:
   - &pr-and-manual
     event: [pull_request, manual]
-
-  - &default-branch-push
-    event: push
-    branch: ${CI_REPO_DEFAULT_BRANCH}
-
-  - &release-tag
-    event: tag
-    ref: refs/tags/v*
 
   - &build-settings
     context: .
@@ -23,8 +15,6 @@ variables:
 
 when:
   - *pr-and-manual
-  - *default-branch-push
-  - *release-tag
 
 steps:
   - name: lint
@@ -54,29 +44,9 @@ steps:
   - name: build-image
     image: ghcr.io/revotale/ci/buildx:v0.1.8@sha256:bbd7e0a849e2e87c6e1bbecc6f8caf7fae0849b84b7e6abab34af07f9b1657b9
     depends_on: [test-image]
-    when:
-      - *pr-and-manual
-      - *default-branch-push
     settings:
       <<: *build-settings
       target: release
-      # PR, push and manual checks build only the native platform.
+      # PR and manual checks build only the native platform.
       dry_run: true
       cache_from: 'type=local\,src=.build-cache'
-
-  - name: publish-image
-    image: ghcr.io/revotale/ci/buildx:v0.1.8@sha256:bbd7e0a849e2e87c6e1bbecc6f8caf7fae0849b84b7e6abab34af07f9b1657b9
-    depends_on: [test-image]
-    when:
-      - *release-tag
-    settings:
-      <<: *build-settings
-      target: release
-      platforms: linux/arm64,linux/amd64
-      cache_from: 'type=local\,src=.build-cache'
-      registry: ghcr.io
-      tags: "${CI_COMMIT_TAG}"
-      username:
-        from_secret: registry_username
-      password:
-        from_secret: registry_password
