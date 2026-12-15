@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	pullState    = "state"
 	changeFile   = "CHANGELOG.md"
 	changeHeader = "# Changelog"
 	releaseTitle = "🎉 Release "
@@ -345,7 +346,7 @@ func (g *GitHub) updateBranch(ctx context.Context, plan proposal, old string) (s
 // original PR number. Refuse to reuse that head for a replacement PR.
 func (g *GitHub) checkDraftHead(ctx context.Context, branch, tip string) error {
 	owner, _, _ := strings.Cut(g.Repo, "/")
-	query := url.Values{"state": {"closed"}, "base": {g.Base}, "head": {owner + ":" + branch}}
+	query := url.Values{pullState: {"closed"}, "base": {g.Base}, "head": {owner + ":" + branch}}
 
 	closed, err := githubList[githubPull](ctx, g, "/pulls?"+query.Encode())
 	if err != nil {
@@ -401,7 +402,7 @@ func (g *GitHub) advance(ctx context.Context, branch, old, target string) (strin
 
 func (g *GitHub) openDraft(ctx context.Context, plan proposal, tip string) error {
 	owner, _, _ := strings.Cut(g.Repo, "/")
-	query := url.Values{"state": {pullOpen}, "base": {g.Base}, "head": {owner + ":" + plan.branch}}
+	query := url.Values{pullState: {pullOpen}, "base": {g.Base}, "head": {owner + ":" + plan.branch}}
 
 	pulls, err := githubList[githubPull](ctx, g, "/pulls?"+query.Encode())
 	if err != nil {

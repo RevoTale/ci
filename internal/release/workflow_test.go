@@ -14,7 +14,7 @@ func TestUntrustedEventsCannotRelease(t *testing.T) {
 		t.Setenv("CI_PIPELINE_EVENT", event)
 
 		for _, step := range []string{mainStep, publishStep, sealStep, planStep, recordStep,
-			versionStep, stageStep, preflightStep} {
+			versionStep, stageStep, preflightStep, restoreStep, filesStep} {
 			if allowedStep(step) {
 				t.Fatalf("%s allowed on %s", step, event)
 			}
@@ -35,6 +35,34 @@ func TestProtectedEvents(t *testing.T) {
 
 	if allowedStep(mainStep) || allowedStep(publishStep) || !allowedStep(sealStep) || !allowedStep(stageStep) {
 		t.Fatal("incorrect release branch operations")
+	}
+}
+
+func TestProtectedOperations(t *testing.T) {
+	prepareCheckWorkspace(t)
+	t.Setenv("CI_PIPELINE_EVENT", "push")
+
+	for _, step := range []string{planStep, recordStep} {
+		if validArgs([]string{step}) || validArgs([]string{step, "unknown"}) ||
+			!validArgs([]string{step, checkLint}) || !validArgs([]string{step, checkUnit}) {
+			t.Fatalf("unexpected arguments for %s", step)
+		}
+	}
+
+	for _, step := range []string{restoreStep, filesStep} {
+		t.Setenv(checkBranch, testBase)
+		t.Setenv("CI_COMMIT_REF", "refs/heads/main")
+
+		if allowedStep(step) {
+			t.Fatalf("main may not run %s", step)
+		}
+
+		t.Setenv(checkBranch, "next-release/main")
+		t.Setenv("CI_COMMIT_REF", "refs/heads/next-release/main")
+
+		if !allowedStep(step) {
+			t.Fatalf("candidate push denied %s", step)
+		}
 	}
 }
 

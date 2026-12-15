@@ -1,4 +1,7 @@
-depends_on: [validate]
+depends_on: [validate, {name: checks, optional: true}]
+
+labels:
+  platform: linux/arm64
 
 matrix:
   include:
@@ -12,6 +15,10 @@ matrix:
       IMAGE_DESCRIPTION: Go and Task on Debian Trixie
 
 variables:
+  - &install-uci >-
+    install -m 0500 .uci/uci /tmp/uci &&
+    echo '5ab81840bc393ae8daa1bdf6df222189e7a2a00a44d090a119d7e5305722f173  /tmp/uci' | sha256sum --check -
+
   - &pr
     event: pull_request
     evaluate: 'CI_COMMIT_SOURCE_BRANCH != "next-release/" + CI_REPO_DEFAULT_BRANCH'
@@ -30,12 +37,6 @@ variables:
     description: ${IMAGE_DESCRIPTION}
     authors: Liakhovskyi Vladyslav
     licenses: MIT
-    # The official first-release builder still needs explicit labels.
-    labels:
-      - org.opencontainers.image.title=${CI_REPO_NAME}
-      - org.opencontainers.image.description=${IMAGE_DESCRIPTION}
-      - org.opencontainers.image.authors=Liakhovskyi Vladyslav
-      - org.opencontainers.image.licenses=MIT
 
 when: [*pr, *manual, *candidate]
 
@@ -49,20 +50,23 @@ steps:
     when: [*candidate]
     commands:
       - task uci:bootstrap
-      - .uci/uci version
+      - *install-uci
+      - /tmp/uci version
 
   - name: preflight
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
     when: [*candidate]
     environment:
       UCI_TOKEN: {from_secret: uci_read_token}
+      UCI_STORE: "${UCI_REGISTRY}/revotale/ci"
       UCI_STORE_USERNAME: {from_secret: uci_reader_username}
       UCI_STORE_PASSWORD: {from_secret: uci_reader_password}
     commands:
-      - .uci/uci preflight ${IMAGE_NAME}
+      - *install-uci
+      - /tmp/uci preflight ${IMAGE_NAME}
 
   - name: test-image
-    image: woodpeckerci/plugin-docker-buildx:6.1.2@sha256:d26b69cbe748b8a219c707e7889d5ffb3f9214bc3c480c30fe857ff85954267c
+    image: ghcr.io/revotale/ci/buildx:v0.1.8@sha256:bbd7e0a849e2e87c6e1bbecc6f8caf7fae0849b84b7e6abab34af07f9b1657b9
     settings:
       <<: *build-settings
       uci_image: ${IMAGE_NAME}
@@ -71,7 +75,7 @@ steps:
       cache_to: type=local,dest=.build-cache,mode=max
 
   - name: build-image
-    image: woodpeckerci/plugin-docker-buildx:6.1.2@sha256:d26b69cbe748b8a219c707e7889d5ffb3f9214bc3c480c30fe857ff85954267c
+    image: ghcr.io/revotale/ci/buildx:v0.1.8@sha256:bbd7e0a849e2e87c6e1bbecc6f8caf7fae0849b84b7e6abab34af07f9b1657b9
     when: [*pr, *manual]
     settings:
       <<: *build-settings
@@ -80,7 +84,7 @@ steps:
       cache_from: 'type=local\,src=.build-cache'
 
   - name: candidate-image
-    image: woodpeckerci/plugin-docker-buildx:6.1.2@sha256:d26b69cbe748b8a219c707e7889d5ffb3f9214bc3c480c30fe857ff85954267c
+    image: ghcr.io/revotale/ci/buildx:v0.1.8@sha256:bbd7e0a849e2e87c6e1bbecc6f8caf7fae0849b84b7e6abab34af07f9b1657b9
     when: [*candidate]
     settings:
       <<: *build-settings
@@ -98,7 +102,9 @@ steps:
     when: [*candidate]
     environment:
       UCI_TOKEN: {from_secret: uci_read_token}
+      UCI_STORE: "${UCI_REGISTRY}/revotale/ci"
       UCI_STORE_USERNAME: {from_secret: uci_store_username}
       UCI_STORE_PASSWORD: {from_secret: uci_store_password}
     commands:
-      - .uci/uci stage ${IMAGE_NAME}
+      - *install-uci
+      - /tmp/uci stage ${IMAGE_NAME}

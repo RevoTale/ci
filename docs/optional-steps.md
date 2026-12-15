@@ -13,6 +13,7 @@ Keep other steps only when the project implements that capability.
 | `task test:integration` | Test interactions with services or other components. |
 | `task build` | Produce artifacts in the workspace, such as `dist/`. |
 | `task test:artifact` | Check the built artifacts without rebuilding them. |
+| `uci restore` then `uci files` | Reuse the verified file set or build and test it in the candidate workflow. |
 | `uci seal` | Record tested files and image digests on the protected candidate push. |
 | `uci publish` | Promote approved artifacts on the matching Git tag. |
 
@@ -29,7 +30,7 @@ flowchart LR
     P -.-> R["publish · tag only"]
 ```
 
-Only lint and unit are mandatory. The diagram shows all optional capabilities.
+Every project runs lint and unit. File releases also require build and artifact tests. Docker releases require [image metadata](../README.md#required-docker-settings), artifact tests and consumer smoke.
 
 ## Add integration tests
 

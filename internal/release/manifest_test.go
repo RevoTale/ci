@@ -133,6 +133,8 @@ func writeCycleNotes(t *testing.T) {
 }
 
 func TestSealRetry(t *testing.T) {
+	t.Setenv("CI_PIPELINE_RERUNS", "1")
+
 	cycle, want := sealedCycle(t)
 	cycle.Commit = head
 	restoreCandidate(t, cycle)
@@ -232,7 +234,7 @@ func TestPublishResumesAfterUpload(t *testing.T) {
 		t.Fatalf("expected interrupted publication, got %v", err)
 	}
 
-	data, err := os.ReadFile(filepath.Join(workDir, cycleFile))
+	data, err := os.ReadFile(filepath.Join(assetDir, cycleFile))
 	if err != nil || string(data) != cycleData {
 		t.Fatalf("restored %q, %v", data, err)
 	}

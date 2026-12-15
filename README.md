@@ -9,14 +9,32 @@ Check PRs in Woodpecker. For releases, approve a tested candidate and publish it
 
 ## Choose a workflow
 
-| Project output | Starting point |
-| --- | --- |
-| Checks only | [Minimal start](#minimal-start) |
-| Docker images | [Docker workflow](examples/woodpecker.yaml) |
-| Binaries, archives or other files | [Task workflow](examples/task-workflow.yaml) |
+1. Start with `task lint` and `task test:unit`. **Both are required.**
+2. Pick one row below. Keep the workflow in your repository.
+3. Open a PR. Add [release publication](docs/release.md#operator-setup) only if you ship an artifact.
 
-Each starting point includes lint and unit tests. For both images and files,
-[share validation](docs/optional-steps.md#keep-checks-in-one-place).
+| What you ship | Start here | Required for that output |
+| --- | --- | --- |
+| No artifact | [Minimal start](#minimal-start) | Just the two checks |
+| Docker image | [Buildx example](examples/woodpecker.yaml) | Dockerfile targets `artifact-test` and `release`, plus the four fields below |
+| Binary or archive | [Task example](examples/task-workflow.yaml) | `task build` then `task test:artifact` on the same files |
+| Both | [Shared validation](docs/optional-steps.md#keep-checks-in-one-place) | Run both artifact paths after one set of checks |
+
+**Optional** — service tests, additional test platforms, persistent cache and Updatecli. Keep existing project checks. Image releases also require a consumer smoke test before merging the release PR.
+
+### Required Docker settings
+
+Use the pinned RevoTale Buildx plugin for each Docker build. Fill in the real values for your project.
+
+```yaml
+settings:
+  title: payments
+  description: Processes payment notifications
+  authors: RevoTale
+  licenses: MIT
+```
+
+The wrapper rejects missing or blank fields. UCI checks these OCI labels again on both published platforms. [Extra labels](tests/consumer/smoke.yaml) are optional.
 
 ## Minimal start
 
@@ -74,7 +92,7 @@ Keep the existing pins until a release containing the controller passes smoke.
 | `ghcr.io/revotale/ci/base` | Run Go and Task commands on Debian Trixie. |
 | `ghcr.io/revotale/ci/buildx` | Build a Docker image and publish it with the project’s name, purpose, authors and license. |
 
-Both images support ARM64 and AMD64.
+Both images support ARM64 and AMD64. The [first release](docs/release.md#first-release) explains how this repository upgrades its own tools.
 
 ## Agent and credentials
 

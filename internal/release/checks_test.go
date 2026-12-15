@@ -54,6 +54,7 @@ func (store passedChecks) Put(_ context.Context, repo, tag string, data []byte) 
 }
 
 func TestRetryReusesOnlyTheSuccessfulCheck(t *testing.T) {
+	t.Setenv("CI_PIPELINE_RERUNS", "1")
 	prepareCheckWorkspace(t)
 
 	client := githubFixture(t)

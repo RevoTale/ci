@@ -22,6 +22,7 @@ const (
 	assetPrefix     = "uci/files/"
 	snapshotPath    = ".uci/images.json"
 	workDir         = ".uci"
+	assetDir        = workDir + "/assets"
 )
 
 var errPlan = errors.New("release manifest missing, stale or inconsistent")
@@ -343,9 +344,13 @@ func (c Cycle) restoreFiles(ctx context.Context, plan Manifest) (map[string]stri
 		return nil, err
 	}
 
+	if err := prepareDir(assetDir); err != nil {
+		return nil, err
+	}
+
 	files := make(map[string]string, len(plan.Files))
 	for path, asset := range plan.Files {
-		local := filepath.Join(workDir, filepath.Base(path))
+		local := filepath.Join(assetDir, filepath.Base(path))
 		if !filepath.IsLocal(path) || files[local] != "" || !validDigest(asset.Digest) {
 			return nil, errPlan
 		}

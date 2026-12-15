@@ -1,6 +1,7 @@
 package release
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,8 @@ const (
 	mainStep      = "main"
 	preflightStep = "preflight"
 	stageStep     = "stage"
+	restoreStep   = "restore"
+	filesStep     = "files"
 	sealStep      = "seal"
 	publishStep   = "publish"
 	versionStep   = "version"
@@ -44,8 +47,8 @@ func Run(ctx context.Context, args []string) error {
 
 	step := args[0]
 	if step == "help" {
-		log.Print("uci check {lint|unit} | authorize | plan | record | version | " +
-			"preflight IMAGE | stage IMAGE | snapshot | seal | main | publish")
+		log.Print("uci {plan|check|record} {lint|unit} | authorize | version | " +
+			"preflight IMAGE | stage IMAGE | restore | files | snapshot | seal | main | publish")
 
 		return nil
 	}
@@ -71,8 +74,11 @@ func runProtected(ctx context.Context, args []string) error {
 		return err
 	}
 
-	if step == versionStep {
+	switch step {
+	case versionStep:
 		return versionFile()
+	case filesStep:
+		return RunFiles(ctx)
 	}
 
 	cycle, err := config(ctx)
@@ -80,17 +86,25 @@ func runProtected(ctx context.Context, args []string) error {
 		return err
 	}
 
+	if err = verifyNotes(ctx, step); err != nil {
+		return err
+	}
+
 	return cycle.execute(ctx, args)
 }
 
 func prepareWorkspace() error {
+	return prepareDir(workDir)
+}
+
+func prepareDir(path string) error {
 	const private = 0o700
 
-	if err := os.MkdirAll(workDir, private); err != nil {
+	if err := os.MkdirAll(path, private); err != nil {
 		return fmt.Errorf("create UCI workspace: %w", err)
 	}
 
-	info, err := os.Lstat(workDir)
+	info, err := os.Lstat(path)
 	if err != nil || !info.IsDir() {
 		return errStep
 	}
@@ -112,8 +126,11 @@ func authorizePR(ctx context.Context) error {
 }
 
 func validArgs(args []string) bool {
-	if args[0] == stageStep || args[0] == preflightStep {
+	switch args[0] {
+	case stageStep, preflightStep:
 		return len(args) == twoArgs
+	case planStep, recordStep:
+		return len(args) == twoArgs && (args[1] == checkLint || args[1] == checkUnit)
 	}
 
 	return len(args) == 1
@@ -141,7 +158,7 @@ func allowedPush(step string, base bool) bool {
 		return true
 	case mainStep:
 		return base
-	case preflightStep, stageStep, sealStep, versionStep, snapshotStep:
+	case preflightStep, stageStep, sealStep, versionStep, snapshotStep, restoreStep, filesStep:
 		return !base
 	default:
 		return false
@@ -151,18 +168,18 @@ func allowedPush(step string, base bool) bool {
 func config(ctx context.Context) (Cycle, error) {
 	var cfg settings
 
-	data, err := os.ReadFile(".uci.json")
+	tree, err := checkedTree(ctx, os.Getenv(checkCommit))
 	if err != nil {
-		return Cycle{}, fmt.Errorf("read UCI settings: %w", err)
+		return Cycle{}, err
+	}
+
+	data, err := gitInput(ctx, "HEAD:.uci.json")
+	if err != nil {
+		return Cycle{}, err
 	}
 
 	if err = json.Unmarshal(data, &cfg); err != nil {
 		return Cycle{}, fmt.Errorf("decode UCI settings: %w", err)
-	}
-
-	tree, err := checkedTree(ctx, os.Getenv(checkCommit))
-	if err != nil {
-		return Cycle{}, err
 	}
 
 	store, err := registryFromEnv(storeEnv)
@@ -176,8 +193,49 @@ func config(ctx context.Context) (Cycle, error) {
 		Owner: os.Getenv("UCI_CANDIDATE_OWNER"), Environment: cfg.Environment, Images: cfg.Images, Files: cfg.Files}, nil
 }
 
+// Read settings directly from the checked commit, never from files left behind by tests.
+func gitInput(ctx context.Context, object string) ([]byte, error) {
+	var cmd *exec.Cmd
+
+	switch object {
+	case "HEAD:.uci.json":
+		cmd = exec.CommandContext(ctx, "git", "--no-replace-objects", "cat-file", "blob", "HEAD:.uci.json")
+	case "HEAD:CHANGELOG.md":
+		cmd = exec.CommandContext(ctx, "git", "--no-replace-objects", "cat-file", "blob", "HEAD:CHANGELOG.md")
+	default:
+		return nil, errStep
+	}
+
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+
+	data, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("read committed %s: %w", object, err)
+	}
+
+	return data, nil
+}
+
+func verifyNotes(ctx context.Context, step string) error {
+	switch step {
+	case sealStep, restoreStep, preflightStep, stageStep, publishStep:
+		data, err := gitInput(ctx, "HEAD:CHANGELOG.md")
+		if err != nil {
+			return err
+		}
+
+		actual, err := os.ReadFile(changeFile)
+		if err != nil || !bytes.Equal(data, actual) {
+			return fmt.Errorf("changed release notes: %w", errors.Join(errStep, err))
+		}
+	}
+
+	return nil
+}
+
 func checkedTree(ctx context.Context, expected string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", "rev-parse", "HEAD", "HEAD^{tree}")
+	cmd := exec.CommandContext(ctx, "git", "--no-replace-objects", "rev-parse", "HEAD", "HEAD^{tree}")
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
 
 	out, err := cmd.Output()
 	if err != nil {
@@ -199,9 +257,11 @@ func registryFromEnv(prefix string) (*Registry, error) {
 func (c Cycle) execute(ctx context.Context, args []string) error {
 	switch args[0] {
 	case planStep:
-		return c.Forge.PlanChecks(ctx, c.Store, c.Commit, c.Tree, c.Environment)
+		return c.Forge.PlanCheck(ctx, c.Store, c.Commit, c.Tree, c.Environment, args[1])
 	case recordStep:
-		return c.Forge.RecordChecks(ctx, c.Store, c.Commit, c.Tree, c.Environment)
+		return c.Forge.RecordCheck(ctx, c.Store, c.Commit, c.Tree, c.Environment, args[1])
+	case restoreStep:
+		return c.Restore(ctx)
 	case mainStep:
 		return c.Main(ctx)
 	case preflightStep, stageStep:

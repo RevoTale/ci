@@ -34,8 +34,8 @@ func (r githubRelease) path() string {
 }
 
 type githubAsset struct {
-	Name, Digest, State string
 	Size                *int64
+	Name, Digest, State string
 	ID                  int64
 }
 
@@ -141,13 +141,13 @@ func (r githubRelease) hasNewerStable(other githubRelease) bool {
 
 	current := strings.Split(r.Tag, ".")
 
-	for i, part := range strings.Split(other.Tag, ".") {
-		if len(part) != len(current[i]) {
-			return len(part) > len(current[i])
+	for position, part := range strings.Split(other.Tag, ".") {
+		if len(part) != len(current[position]) {
+			return len(part) > len(current[position])
 		}
 
-		if part != current[i] {
-			return part > current[i]
+		if part != current[position] {
+			return part > current[position]
 		}
 	}
 

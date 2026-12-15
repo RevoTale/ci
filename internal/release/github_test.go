@@ -102,10 +102,16 @@ func (m *githubTransport) checkBody(req *http.Request, path string) {
 		if string(data) != `{"ref":"refs/tags/v0.1.9","sha":"`+merge+`"}` {
 			m.tb.Errorf("wrong ref target %s", data)
 		}
-	case "/releases/15/assets":
-		if req.URL.Host != "uploads.github.com" || req.URL.Query().Get("name") != "cli" || string(data) != "abc" {
-			m.tb.Errorf("wrong asset upload to %s: %s", req.URL, data)
-		}
+	case cycleAssets:
+		m.checkUpload(req, data)
+	}
+}
+
+func (m *githubTransport) checkUpload(req *http.Request, data []byte) {
+	m.tb.Helper()
+
+	if req.URL.Host != "uploads.github.com" || req.URL.Query().Get("name") != cycleFile || string(data) != cycleData {
+		m.tb.Errorf("wrong asset upload to %s: %s", req.URL, data)
 	}
 }
 
@@ -200,7 +206,7 @@ func TestCandidateRejectsStaleBase(t *testing.T) {
 func TestFinishRelease(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join(t.TempDir(), "cli")
+	path := filepath.Join(t.TempDir(), cycleFile)
 	if err := os.WriteFile(path, []byte("abc"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +239,7 @@ func TestConflictingAsset(t *testing.T) {
 	client := githubFixture(t, githubRef(merge), githubGet("/releases", "["+githubDraft+"]"),
 		githubGet("/releases/15/assets", fmt.Sprintf("[%s]", githubUploaded)))
 
-	err := client.Finish(t.Context(), githubTag, merge, "notes", map[string]string{"cli": strings.Repeat("0", 64)})
+	err := client.Finish(t.Context(), githubTag, merge, "notes", map[string]string{cycleFile: strings.Repeat("0", 64)})
 	if !errors.Is(err, errAsset) {
 		t.Errorf("expected asset conflict, got %v", err)
 	}
@@ -253,7 +259,7 @@ const githubStarter = `{"name":"cli","id":41,"size":0,"state":"starter","digest"
 func TestRetryInterruptedUploadAfterAnotherRelease(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join(t.TempDir(), "cli")
+	path := filepath.Join(t.TempDir(), cycleFile)
 	if err := os.WriteFile(path, []byte("abc"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +293,7 @@ func TestNoRemovalOfAmbiguousOrPublishedAssets(t *testing.T) {
 
 	for _, test := range []struct{ release, assets string }{
 		{githubPublished, githubStarter},
-		{githubDraft, strings.Replace(githubStarter, "cli", "other", 1)},
+		{githubDraft, strings.Replace(githubStarter, cycleFile, "other", 1)},
 		{githubDraft, strings.Replace(githubStarter, "41", "0", 1)},
 		{githubDraft, strings.Replace(githubStarter, `"size":0`, `"size":1`, 1)},
 		{githubDraft, strings.Replace(githubStarter, `"size":0,`, "", 1)},
@@ -296,7 +302,7 @@ func TestNoRemovalOfAmbiguousOrPublishedAssets(t *testing.T) {
 	} {
 		client := githubFixture(t, githubRef(merge), githubGet(cycleReleases, "["+test.release+"]"),
 			githubGet(cycleAssets, "["+test.assets+"]"))
-		err := client.Finish(t.Context(), githubTag, merge, "notes", map[string]string{"cli": githubHash})
+		err := client.Finish(t.Context(), githubTag, merge, "notes", map[string]string{cycleFile: githubHash})
 
 		if !errors.Is(err, errAsset) {
 			t.Fatalf("expected conflict for %s, got %v", test.assets, err)
@@ -307,10 +313,12 @@ func TestNoRemovalOfAmbiguousOrPublishedAssets(t *testing.T) {
 func TestNewerStableRelease(t *testing.T) {
 	t.Parallel()
 
+	const newMajor = "v11.0.0"
+
 	release := githubRelease{Tag: "v10.2.30"}
 
 	for _, other := range []githubRelease{
-		{Tag: "v11.0.0"}, {Tag: "v10.12.1"}, {Tag: "v10.2.31"},
+		{Tag: newMajor}, {Tag: "v10.12.1"}, {Tag: "v10.2.31"},
 	} {
 		if !release.hasNewerStable(other) || other.hasNewerStable(release) {
 			t.Errorf("wrong order for %s and %s", release.Tag, other.Tag)
@@ -318,7 +326,7 @@ func TestNewerStableRelease(t *testing.T) {
 	}
 
 	for _, other := range []githubRelease{
-		release, {Tag: "v11.0.0-rc.1"}, {Tag: "v11.0.0", Draft: true}, {Tag: "v11.0.0", Prerelease: true},
+		release, {Tag: "v11.0.0-rc.1"}, {Tag: newMajor, Draft: true}, {Tag: newMajor, Prerelease: true},
 	} {
 		if release.hasNewerStable(other) {
 			t.Errorf("unexpected newer release: %+v", other)

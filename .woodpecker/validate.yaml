@@ -1,4 +1,8 @@
 variables:
+  - &install-uci >-
+    install -m 0500 .uci/uci /tmp/uci &&
+    echo '5ab81840bc393ae8daa1bdf6df222189e7a2a00a44d090a119d7e5305722f173  /tmp/uci' | sha256sum --check -
+
   - &direct
     event: [pull_request, manual]
 
@@ -25,9 +29,8 @@ steps:
       # This declaration grants no runtime privileges.
       - >-
         woodpecker-cli --disable-update-check lint --strict
-        --plugins-privileged=woodpeckerci/plugin-docker-buildx
         --plugins-privileged=ghcr.io/revotale/ci/buildx
-        --plugins-privileged=${UCI_STORE:-registry.invalid/team/ci}/buildx
+        --plugins-privileged=${UCI_REGISTRY:-registry.invalid}/revotale/ci/buildx
       - >-
         woodpecker-cli --disable-update-check lint --strict
         --plugins-privileged=ghcr.io/revotale/ci/buildx
@@ -56,6 +59,15 @@ steps:
       - task fix
       # CI starts from a clean checkout; required updates must fail the check.
       - git diff --exit-code -- '*.go'
+
+  - name: verify-bootstrap
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    depends_on: [check-format-and-fixes]
+    when: [*direct]
+    commands:
+      - task uci:bootstrap
+      - *install-uci
+      - /tmp/uci help
 
   # Match the task environment of the protected checks without running PR-supplied UCI.
   - name: lint

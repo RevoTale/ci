@@ -2,13 +2,13 @@ version: "3"
 
 tasks:
   uci:bootstrap:
-    desc: Use the pinned image's UCI or compile it during the first release
+    desc: Build a reproducible controller for the first release
+    env:
+      CGO_ENABLED: "0"
     cmds:
       - mkdir -m 700 .uci
-      - cmd: cp /usr/local/bin/uci .uci/uci
-        if: test -x /usr/local/bin/uci
-      - cmd: go build -trimpath -o .uci/uci ./cmd/uci
-        if: test ! -x /usr/local/bin/uci
+      - go build -mod=readonly -buildvcs=false -trimpath -o .uci/uci ./cmd/uci
+      - sha256sum .uci/uci
 
   lint:
     desc: Check Go code and formatting

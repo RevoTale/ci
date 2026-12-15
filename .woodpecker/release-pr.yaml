@@ -1,8 +1,16 @@
+labels:
+  platform: linux/arm64
+
+variables:
+  - &install-uci >-
+    install -m 0500 .uci/uci /tmp/uci &&
+    echo '5ab81840bc393ae8daa1bdf6df222189e7a2a00a44d090a119d7e5305722f173  /tmp/uci' | sha256sum --check -
+
 when:
   - event: push
     branch: ${CI_REPO_DEFAULT_BRANCH}
 
-depends_on: [validate]
+depends_on: [validate, checks]
 
 concurrency:
   group: uci-release
@@ -18,6 +26,9 @@ steps:
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
     environment:
       UCI_TOKEN: {from_secret: forge_token}
+      UCI_STORE: "${UCI_REGISTRY}/revotale/ci"
       UCI_STORE_USERNAME: {from_secret: uci_reader_username}
       UCI_STORE_PASSWORD: {from_secret: uci_reader_password}
-    commands: [.uci/uci main]
+    commands:
+      - *install-uci
+      - /tmp/uci main

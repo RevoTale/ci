@@ -132,6 +132,29 @@ func platformImage(t *testing.T, store *memory.Store, arch string) ocispec.Descr
 	return desc
 }
 
+func TestCandidateRequiresMetadataOnEveryPlatform(t *testing.T) {
+	t.Parallel()
+
+	for _, arch := range []string{"arm64", "amd64"} {
+		image := ocispec.Image{OS: "linux", Architecture: arch}
+		image.Config.Labels = map[string]string{
+			"org.opencontainers.image.title":       "tool",
+			"org.opencontainers.image.description": "Build tools",
+			"org.opencontainers.image.licenses":    "MIT",
+			"org.opencontainers.image.authors":     "RevoTale",
+		}
+
+		for key, value := range image.Config.Labels {
+			image.Config.Labels[key] = " \t"
+			if err := verifyLabels(&image); !errors.Is(err, errOCI) {
+				t.Errorf("accepted blank %s on %s", key, arch)
+			}
+
+			image.Config.Labels[key] = value
+		}
+	}
+}
+
 func TestMultiPlatformPromotion(t *testing.T) {
 	t.Parallel()
 

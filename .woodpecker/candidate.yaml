@@ -1,3 +1,11 @@
+labels:
+  platform: linux/arm64
+
+variables:
+  - &install-uci >-
+    install -m 0500 .uci/uci /tmp/uci &&
+    echo '5ab81840bc393ae8daa1bdf6df222189e7a2a00a44d090a119d7e5305722f173  /tmp/uci' | sha256sum --check -
+
 when:
   - event: push
     branch: next-release/${CI_REPO_DEFAULT_BRANCH}
@@ -13,18 +21,22 @@ steps:
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
     commands:
       - task uci:bootstrap
-      - .uci/uci version
+      - *install-uci
+      - /tmp/uci version
 
   - name: snapshot
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
     environment:
+      UCI_STORE: "${UCI_REGISTRY}/revotale/ci"
       UCI_STORE_USERNAME: {from_secret: uci_reader_username}
       UCI_STORE_PASSWORD: {from_secret: uci_reader_password}
-    commands: [.uci/uci snapshot]
+    commands:
+      - *install-uci
+      - /tmp/uci snapshot
 
   # Private immutable candidate tags. Configure agent-side pull access.
   - name: build-consumer
-    image: "${UCI_STORE:-registry.invalid/team/ci}/buildx:candidate-${CI_COMMIT_SHA}"
+    image: "${UCI_REGISTRY:-registry.invalid}/revotale/ci/buildx:candidate-${CI_COMMIT_SHA}"
     pull: true
     settings:
       env_file: .uci/version.env
@@ -42,7 +54,7 @@ steps:
 
   # Inspect exported metadata without loading an image or publishing a fixture.
   - name: inspect-consumer
-    image: "${UCI_STORE:-registry.invalid/team/ci}/base:candidate-${CI_COMMIT_SHA}"
+    image: "${UCI_REGISTRY:-registry.invalid}/revotale/ci/base:candidate-${CI_COMMIT_SHA}"
     pull: true
     commands:
       - task test:integration
@@ -51,6 +63,9 @@ steps:
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
     environment:
       UCI_TOKEN: {from_secret: uci_status_token}
+      UCI_STORE: "${UCI_REGISTRY}/revotale/ci"
       UCI_STORE_USERNAME: {from_secret: uci_store_username}
       UCI_STORE_PASSWORD: {from_secret: uci_store_password}
-    commands: [.uci/uci seal]
+    commands:
+      - *install-uci
+      - /tmp/uci seal

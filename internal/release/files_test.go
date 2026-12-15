@@ -190,6 +190,7 @@ func TestFileMarkerBindsOutputAndAttempt(t *testing.T) {
 	prepareFileAttempt(t, cycle)
 
 	plan := Manifest{Version: githubTag, Source: source, Files: make(map[string]File)}
+
 	if err := os.WriteFile(".uci.json", []byte(`{"files":["cli"]}`), assetMode); err != nil {
 		t.Fatal(err)
 	}
