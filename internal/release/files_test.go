@@ -68,7 +68,7 @@ func restoreCandidate(t *testing.T, cycle Cycle) {
 		t.Fatal(err)
 	}
 
-	got, err := os.ReadFile(filepath.Join(workDir, cycleFile))
+	got, err := os.ReadFile(filepath.Join(assetDir, cycleFile))
 	if err != nil || string(got) != cycleData {
 		t.Fatalf("restored file = %q, %v", got, err)
 	}
@@ -98,6 +98,8 @@ func incompleteSeal(t *testing.T) (Cycle, Source, candidateRegistry) {
 }
 
 func TestRecoverFilesBeforeManifest(t *testing.T) {
+	t.Setenv("CI_PIPELINE_RERUNS", "1")
+
 	cycle, source, store := incompleteSeal(t)
 	hash := store.seed(t, fileRepo(cycleFile), fileType, cycleFile, []byte(cycleData))
 	restoreCandidate(t, cycle)
@@ -111,7 +113,7 @@ func TestRecoverFilesBeforeManifest(t *testing.T) {
 		t.Fatalf("changed file identity: %+v", asset)
 	}
 
-	if err := os.WriteFile(filepath.Join(workDir, cycleFile), []byte("changed"), assetMode); err != nil {
+	if err := os.WriteFile(filepath.Join(assetDir, cycleFile), []byte("changed"), assetMode); err != nil {
 		t.Fatal(err)
 	}
 
@@ -140,6 +142,7 @@ func TestFileReuseRejectsUnknownInputs(t *testing.T) {
 
 	cycle, source, store := incompleteSeal(t)
 	store.seed(t, fileRepo(cycleFile), fileType, cycleFile, []byte(cycleData))
+
 	cycle.Environment = "different"
 
 	if _, _, err := cycle.recoverFiles(t.Context(), source, githubTag); !errors.Is(err, errPlan) {
@@ -163,5 +166,68 @@ func TestNeverRebuildMissingSealedFile(t *testing.T) {
 
 	if _, err := cycle.resolveFiles(t.Context(), files, true); !errors.Is(err, errOCITag) {
 		t.Fatalf("allowed rebuilding a lost sealed file: %v", err)
+	}
+}
+
+func TestFileNames(t *testing.T) {
+	t.Parallel()
+
+	if !validFiles([]string{"dist/CLI-arm64", "dist/CLI-amd64.tar.gz"}) {
+		t.Fatal("rejected unique release assets")
+	}
+
+	for _, paths := range [][]string{nil, {"../cli"}, {"cli/"}, {"a/cli", "b/CLI"}, {"name with spaces"}, {"cli+"}} {
+		if validFiles(paths) {
+			t.Fatalf("accepted conflicting or invalid file names %q", paths)
+		}
+	}
+}
+
+func TestFileMarkerBindsOutputAndAttempt(t *testing.T) {
+	t.Setenv("CI_PIPELINE_RERUNS", "0")
+
+	cycle, source, _ := incompleteSeal(t)
+	prepareFileAttempt(t, cycle)
+
+	plan := Manifest{Version: githubTag, Source: source, Files: make(map[string]File)}
+	if err := os.WriteFile(".uci.json", []byte(`{"files":["cli"]}`), assetMode); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(cycleFile, []byte(cycleData), assetMode); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := cycle.recordFileHashes(t.Context(), &plan); !errors.Is(err, errPlan) {
+		t.Fatalf("missing marker accepted: %v", err)
+	}
+
+	if err := markTestedFiles(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := cycle.recordFileHashes(t.Context(), &plan); err != nil {
+		t.Fatal(err)
+	}
+
+	checkFileMarkerMismatch(t, cycle, &plan)
+}
+
+func checkFileMarkerMismatch(t *testing.T, cycle Cycle, plan *Manifest) {
+	t.Helper()
+	t.Setenv("CI_PIPELINE_RERUNS", "1")
+
+	if err := cycle.recordFileHashes(t.Context(), plan); !errors.Is(err, errPlan) {
+		t.Fatalf("stale marker accepted: %v", err)
+	}
+
+	t.Setenv("CI_PIPELINE_RERUNS", "0")
+
+	if err := os.WriteFile(cycleFile, []byte("changed"), assetMode); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := cycle.recordFileHashes(t.Context(), plan); !errors.Is(err, errPlan) {
+		t.Fatalf("changed output accepted: %v", err)
 	}
 }

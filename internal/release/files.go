@@ -11,16 +11,38 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/RevoTale/ci/internal/candidate"
+	"oras.land/oras-go/v2/registry"
 )
 
-const fileDecision = "build+test:artifact-v1"
+const (
+	fileDecision = "build+test:artifact-v1"
+	fileMarker   = ".uci/files-tested"
+)
+
+// GitHub serves basenames. OCI stores each in its own lower-case repository.
+func validFiles(paths []string) bool {
+	seen := make(map[string]bool)
+
+	for _, path := range paths {
+		repo := fileRepo(path)
+		if !filepath.IsLocal(path) || strings.HasSuffix(path, "/") || seen[repo] ||
+			(registry.Reference{Repository: repo}).ValidateRepository() != nil {
+			return false
+		}
+
+		seen[repo] = true
+	}
+
+	return len(paths) != 0
+}
 
 // Restore checks the entire file set with read-only credentials before running
 // any project commands. One build task produces all declared files.
 func (c Cycle) Restore(ctx context.Context) error {
-	if len(c.Files) == 0 || c.Environment == "" {
+	if !validFiles(c.Files) || c.Environment == "" {
 		return errInput
 	}
 
@@ -67,7 +89,40 @@ func RunFiles(ctx context.Context) error {
 		return fmt.Errorf("build and test files: %w", err)
 	}
 
+	return markTestedFiles()
+}
+
+func markTestedFiles() error {
+	data, err := os.ReadFile(".uci.json")
+	if err != nil {
+		return fmt.Errorf("read file settings: %w", err)
+	}
+
+	var cfg settings
+	if err = json.Unmarshal(data, &cfg); err != nil {
+		return fmt.Errorf("decode file settings: %w", err)
+	}
+
+	raw, err := fileHashes(cfg.Files, make(map[string]File))
+	if err != nil {
+		return err
+	}
+
+	file, err := os.OpenFile(fileMarker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, assetMode)
+	if err != nil {
+		return fmt.Errorf("create file test marker: %w", err)
+	}
+
+	_, err = file.WriteString(testedMarker(raw))
+	if err = errors.Join(err, file.Close()); err != nil {
+		return fmt.Errorf("save file test marker: %w", err)
+	}
+
 	return nil
+}
+
+func testedMarker(raw []byte) string {
+	return fmt.Sprintf("%s/%s/%x", os.Getenv("CI_REPO"), checkMarker(fileDecision), sha256.Sum256(raw))
 }
 
 func (c Cycle) collectFiles(ctx context.Context, plan *Manifest) error {
@@ -96,6 +151,10 @@ func (c Cycle) collectFiles(ctx context.Context, plan *Manifest) error {
 
 // Recheck the protected record, every tag and the actual bytes at seal time.
 func (c Cycle) recoverFiles(ctx context.Context, source Source, tag string) (map[string]File, string, error) {
+	if !validFiles(c.Files) {
+		return nil, "", errInput
+	}
+
 	files, sealed, err := c.fileProof(ctx, source, tag)
 	if err != nil {
 		return nil, "", err
@@ -122,10 +181,6 @@ func (c Cycle) resolveFiles(ctx context.Context, files map[string]File, sealed b
 	ready := true
 
 	for _, path := range c.Files {
-		if !filepath.IsLocal(path) {
-			return false, errInput
-		}
-
 		hash, err := c.Store.Resolve(ctx, fileRepo(path), candidatePrefix+c.Commit)
 		if err != nil {
 			return false, err
@@ -157,9 +212,9 @@ func (c Cycle) fileProof(ctx context.Context, source Source, tag string) (map[st
 	}
 
 	if hash != "" {
-		plan, err := priorManifest(ctx, c.Store, hash)
-		if err != nil || !c.matches(plan, source, tag) {
-			return nil, false, errors.Join(errPlan, err)
+		plan, lookupErr := priorManifest(ctx, c.Store, hash)
+		if lookupErr != nil || !c.matches(plan, source, tag) {
+			return nil, false, errors.Join(errPlan, lookupErr)
 		}
 
 		return plan.Files, true, nil
@@ -224,23 +279,41 @@ func (c Cycle) recordFileHashes(ctx context.Context, plan *Manifest) error {
 		return err
 	}
 
-	for _, path := range c.Files {
-		hash, err := fileHash(path)
-		if err != nil {
-			return err
-		}
-
-		plan.Files[path] = File{SHA256: hash}
+	raw, err := fileHashes(c.Files, plan.Files)
+	if err != nil {
+		return err
 	}
 
-	raw, err := json.Marshal(plan.Files)
-	if err != nil {
-		return fmt.Errorf("encode tested files: %w", err)
+	marker, err := os.ReadFile(fileMarker)
+	if err != nil || string(marker) != testedMarker(raw) {
+		return fmt.Errorf("verify tested file set: %w", errors.Join(errPlan, err))
 	}
 
 	_, err = c.Store.Put(ctx, checkRepository, key, raw)
 
 	return err
+}
+
+func fileHashes(paths []string, files map[string]File) ([]byte, error) {
+	if !validFiles(paths) {
+		return nil, errInput
+	}
+
+	for _, path := range paths {
+		hash, err := fileHash(path)
+		if err != nil {
+			return nil, err
+		}
+
+		files[path] = File{SHA256: hash}
+	}
+
+	raw, err := json.Marshal(files)
+	if err != nil {
+		return nil, fmt.Errorf("encode tested files: %w", err)
+	}
+
+	return raw, nil
 }
 
 func fileHash(path string) (string, error) {
