@@ -80,6 +80,19 @@ func (store candidateRegistry) seed(t *testing.T, repo, media, name string, data
 	return hash
 }
 
+func (store candidateRegistry) seedCheck(t *testing.T, name string) {
+	t.Helper()
+
+	record, err := checkResult(testRepo, githubTree, checkEnv, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hash := store.seed(t, checkRepository, recordType, "", record.data)
+	prefix := "/v2/team/" + checkRepository + "/manifests/"
+	store[prefix+record.tag] = store[prefix+hash]
+}
+
 func sealedCycle(t *testing.T) (Cycle, string) {
 	t.Helper()
 
@@ -90,6 +103,9 @@ func sealedCycle(t *testing.T) (Cycle, string) {
 
 	transport := make(candidateRegistry)
 	store.client.Client = &http.Client{Transport: transport}
+	transport.seedCheck(t, checkLint)
+	transport.seedCheck(t, checkUnit)
+
 	file := transport.seed(t, fileRepo(cycleFile), fileType, cycleFile, []byte(cycleData))
 	plan := Manifest{
 		Source:  Source{Repo: testRepo, Base: testBase, HeadSHA: head, Number: 15, Tree: githubTree},
@@ -129,6 +145,22 @@ func writeCycleNotes(t *testing.T) {
 
 	if err := os.WriteFile(changeFile, []byte("# Changelog\n\n"+cycleNotes+"\n"), assetMode); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSealRequiresProtectedChecks(t *testing.T) {
+	t.Parallel()
+
+	cycle, store := fileCycle(t)
+	cycle.Forge = githubFixture(t)
+
+	for _, name := range []string{checkLint, checkUnit} {
+		_, err := cycle.Seal(t.Context(), githubTag)
+		if !errors.Is(err, errUnverified) || !strings.Contains(err.Error(), name) {
+			t.Fatalf("expected rejection without %s, got %v", name, err)
+		}
+
+		store.seedCheck(t, name)
 	}
 }
 

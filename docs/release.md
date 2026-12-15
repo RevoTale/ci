@@ -35,7 +35,7 @@ flowchart TD
 1. [Validation](../.woodpecker/validate.yaml) covers ordinary PRs, manual runs and the two protected branches. An ordinary PR uses no publication secrets. Its [image matrix](../.woodpecker/image.yaml) tests the runtime on the builder's native platform.
 2. [Main](../.woodpecker/release-pr.yaml) uses GitHub's merged PR record. An ordinary merge maintains one release PR. `breaking` selects major, `feature`, `enhancement` or `refactor` selects minor, other changes select patch. A stale main run stops. Use the newest main run to refresh the PR.
 3. The bot's push to `next-release/main` checks each candidate image separately before building. Buildx exports a local OCI layout without credentials. `uci stage` puts it under `candidate-<head-sha>`. [Consumer smoke](../.woodpecker/candidate.yaml) runs the staged wrapper and base together. It tests a small fixture, including OCI labels and provenance. UCI compares candidate digests before and after smoke.
-4. `uci seal` stores the PR number, repository, head, tree, version, environment, successful checks and artifacts in `uci/manifests`. The required `uci/candidate` status shows the manifest digest. Check the latest head before approving. A new release PR starts as a draft. Updating a pre-existing PR preserves its draft state.
+4. `uci seal` verifies both protected lint and unit records, then stores the PR number, repository, head, tree, version, environment, successful checks and artifacts in `uci/manifests`. The required `uci/candidate` status shows the manifest digest. Check the latest head before approving. A new release PR starts as a draft. Updating a pre-existing PR preserves its draft state.
 5. The [Go controller](../internal/release/) checks the merged tree, manifest and trusted status owner. The lightweight tag targets GitHub's exact `merge_commit_sha`, even when main has advanced. The images retain their tested candidate revision. The version comes from `CHANGELOG.md`. UCI accepts stable `vX.Y.Z` tags.
 6. [Publication](../.woodpecker/release.yaml) copies each index by digest, downloads and verifies its contents and checks both platforms. Files are restored from OCI and verified against the recorded SHA-256. GitHub Release is published last. Only the controller itself is compiled during bootstrap until a released base containing `uci` is pinned.
 
@@ -68,14 +68,14 @@ This repository uses the verified v0.1.8 base and Buildx wrapper until UCI can p
 1. A credential-free step runs `task uci:bootstrap` on Linux ARM64. It builds the controller with Go 1.27.3 and prints its SHA-256.
 2. Each protected step copies the controller to its own `/tmp/uci`. The checksum in the reviewed workflow must match before it runs. If the controller changes, rebuild from a clean checkout and update every `install-uci` anchor in the same PR. Never copy a checksum from an untrusted run.
 3. After a successful release, allowlist the verified Buildx tag and index digest. Pin both new images in all workflows. Replace bootstrap and checksum commands with direct calls to `/usr/local/bin/uci` from the pinned base. Keep `uci_image` on both candidate targets and update [the environment](../.uci.json).
-4. Restart a protected candidate push. Both product steps should log `Reusing verified candidate` with their original digests. Only the smoke fixture should invoke Buildx.
+4. Let the first candidate with the new pins pass, then restart that same protected push. Both product steps should log `Reusing verified candidate` with their original digests. Only the smoke fixture should invoke Buildx.
 
 ### Approve the candidate builder
 
 This extra approval applies when shipping the privileged Buildx plugin itself. An ordinary application uses the already approved, digest-pinned plugin.
 
 1. Hold the protected `next-release/main` push for approval. Check the bot branch, exact head SHA and workflow. Ensure only the staging service can create the immutable candidate tag.
-2. On the isolated builder, allow the exact private reference `<UCI_REGISTRY>/revotale/ci/buildx:candidate-<full-head-SHA>` in `WOODPECKER_PLUGINS_PRIVILEGED`. Apply the server configuration. Never allow the whole repository without a tag.
+2. On the Woodpecker server, allow the exact private reference `<UCI_REGISTRY>/revotale/ci/buildx:candidate-<full-head-SHA>` in `WOODPECKER_PLUGINS_PRIVILEGED`. Apply the server configuration. Keep execution on the isolated builder. Never allow the whole repository without a tag.
 3. [Approve the blocked push](https://github.com/woodpecker-ci/woodpecker/blob/v3.21.0/server/pipeline/approve.go#L38-L54). If the original run already failed at smoke, verify the staged digest, then [restart that push](https://github.com/woodpecker-ci/woodpecker/blob/v3.21.0/server/pipeline/restart.go#L39-L96). A new manual event cannot seal a candidate.
 4. Verify `uci/candidate` for this revision. Remove the temporary entry when the run finishes. Repeat for a new SHA or a smoke retry.
 
@@ -124,7 +124,9 @@ For a file-only project, use settings such as
 {"environment":"pinned-toolchain-and-runner-v1","images":[],"files":["dist/app-linux-arm64","dist/app-linux-amd64"]}
 ```
 
-Use three steps in one fresh protected workspace on the same platform. Keep the controller in the pinned base image.
+On the protected release branch push, run [validate](../.woodpecker/validate.yaml) and [checks](../.woodpecker/checks.yaml) first. Set `depends_on: [validate, checks]` on the file candidate workflow. Missing or mismatched lint or unit records block `uci seal`.
+
+Run these three steps in a fresh workspace on the same platform as the checks. Keep the controller in the pinned base image.
 
 | Step | Access | What it does |
 | --- | --- | --- |

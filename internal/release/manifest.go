@@ -61,6 +61,15 @@ func sameNames[V any](entries map[string]V, names []string) bool {
 
 // Seal runs only after artifact and consumer tests have succeeded.
 func (c Cycle) Seal(ctx context.Context, tag string) (string, error) {
+	// A consumer workflow can accidentally omit a dependency. Only attest checks
+	// recorded for this repository, source tree, environment and platform.
+	for _, name := range []string{checkLint, checkUnit} {
+		record, err := checkResult(c.Forge.Repo, c.Tree, c.Environment, name)
+		if err != nil || !record.cached(ctx, c.Store) {
+			return "", fmt.Errorf("verify protected %s result: %w", name, errUnverified)
+		}
+	}
+
 	source, err := c.revision(ctx)
 	if err != nil {
 		return "", err
