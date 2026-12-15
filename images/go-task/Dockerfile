@@ -16,6 +16,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/uci ./cmd/uci
 COPY internal/release ./internal/release
+COPY internal/candidate ./internal/candidate
 ARG TARGETOS
 ARG TARGETARCH
 ENV CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH

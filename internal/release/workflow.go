@@ -13,18 +13,19 @@ import (
 )
 
 const (
-	twoArgs      = 2
-	snapshotStep = "snapshot"
-	planStep     = "plan"
-	recordStep   = "record"
-	mainStep     = "main"
-	stageStep    = "stage"
-	sealStep     = "seal"
-	publishStep  = "publish"
-	versionStep  = "version"
-	tagEnv       = "CI_COMMIT_TAG"
-	storeEnv     = "UCI_STORE"
-	publicEnv    = "UCI_PUBLIC"
+	twoArgs       = 2
+	snapshotStep  = "snapshot"
+	planStep      = "plan"
+	recordStep    = "record"
+	mainStep      = "main"
+	preflightStep = "preflight"
+	stageStep     = "stage"
+	sealStep      = "seal"
+	publishStep   = "publish"
+	versionStep   = "version"
+	tagEnv        = "CI_COMMIT_TAG"
+	storeEnv      = "UCI_STORE"
+	publicEnv     = "UCI_PUBLIC"
 )
 
 var errStep = errors.New("operation not permitted for this event or checkout")
@@ -44,7 +45,7 @@ func Run(ctx context.Context, args []string) error {
 	step := args[0]
 	if step == "help" {
 		log.Print("uci check {lint|unit} | authorize | plan | record | version | " +
-			"stage IMAGE | snapshot | seal | main | publish")
+			"preflight IMAGE | stage IMAGE | snapshot | seal | main | publish")
 
 		return nil
 	}
@@ -66,6 +67,10 @@ func runProtected(ctx context.Context, args []string) error {
 		return errStep
 	}
 
+	if err := prepareWorkspace(); err != nil {
+		return err
+	}
+
 	if step == versionStep {
 		return versionFile()
 	}
@@ -76,6 +81,21 @@ func runProtected(ctx context.Context, args []string) error {
 	}
 
 	return cycle.execute(ctx, args)
+}
+
+func prepareWorkspace() error {
+	const private = 0o700
+
+	if err := os.MkdirAll(workDir, private); err != nil {
+		return fmt.Errorf("create UCI workspace: %w", err)
+	}
+
+	info, err := os.Lstat(workDir)
+	if err != nil || !info.IsDir() {
+		return errStep
+	}
+
+	return nil
 }
 
 // Run outside the PR workspace with the controller's read-only token.
@@ -92,7 +112,7 @@ func authorizePR(ctx context.Context) error {
 }
 
 func validArgs(args []string) bool {
-	if args[0] == stageStep {
+	if args[0] == stageStep || args[0] == preflightStep {
 		return len(args) == twoArgs
 	}
 
@@ -121,7 +141,7 @@ func allowedPush(step string, base bool) bool {
 		return true
 	case mainStep:
 		return base
-	case stageStep, sealStep, versionStep, snapshotStep:
+	case preflightStep, stageStep, sealStep, versionStep, snapshotStep:
 		return !base
 	default:
 		return false
@@ -184,8 +204,8 @@ func (c Cycle) execute(ctx context.Context, args []string) error {
 		return c.Forge.RecordChecks(ctx, c.Store, c.Commit, c.Tree, c.Environment)
 	case mainStep:
 		return c.Main(ctx)
-	case stageStep:
-		return c.Stage(ctx, args[1], ".uci/layout")
+	case preflightStep, stageStep:
+		return c.imageStep(ctx, args[0], args[1])
 	case snapshotStep:
 		return c.snapshot(ctx)
 	case sealStep:

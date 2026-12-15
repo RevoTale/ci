@@ -26,6 +26,7 @@ steps:
       - >-
         woodpecker-cli --disable-update-check lint --strict
         --plugins-privileged=woodpeckerci/plugin-docker-buildx
+        --plugins-privileged=ghcr.io/revotale/ci/buildx
         --plugins-privileged=${UCI_STORE:-registry.invalid/team/ci}/buildx
       - >-
         woodpecker-cli --disable-update-check lint --strict
@@ -56,12 +57,12 @@ steps:
       # CI starts from a clean checkout; required updates must fail the check.
       - git diff --exit-code -- '*.go'
 
-  # Compile without credentials. Only protected pushes can read or record results.
+  # Prepare the controller without credentials. Only protected pushes can read or record results.
   - name: bootstrap
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
     depends_on: [check-format-and-fixes]
     commands:
-      - go build -trimpath -o .uci/uci ./cmd/uci
+      - task uci:bootstrap
 
   - name: plan
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414

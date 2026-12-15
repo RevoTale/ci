@@ -13,7 +13,8 @@ func TestUntrustedEventsCannotRelease(t *testing.T) {
 	for _, event := range []string{"pull_request", "manual", "cron", "pull_request_closed"} {
 		t.Setenv("CI_PIPELINE_EVENT", event)
 
-		for _, step := range []string{mainStep, publishStep, sealStep, planStep, recordStep, versionStep, stageStep} {
+		for _, step := range []string{mainStep, publishStep, sealStep, planStep, recordStep,
+			versionStep, stageStep, preflightStep} {
 			if allowedStep(step) {
 				t.Fatalf("%s allowed on %s", step, event)
 			}

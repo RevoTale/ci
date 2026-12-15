@@ -16,8 +16,9 @@ import (
 	"oras.land/oras-go/v2/content/oci"
 )
 
-// PublishLayout preserves the Buildx index, including provenance manifests.
-func (r *Registry) PublishLayout(ctx context.Context, repo, tag, path string) (string, error) {
+// Record the verified local layout before the tag becomes visible. A lost
+// response after the registry write can then be recovered on the next run.
+func (r *Registry) publishLayout(ctx context.Context, build imageBuild, path string) (string, error) {
 	if !filepath.IsLocal(path) {
 		return "", errOCI
 	}
@@ -33,17 +34,36 @@ func (r *Registry) PublishLayout(ctx context.Context, repo, tag, path string) (s
 		return "", err
 	}
 
-	dst, err := r.repository(repo)
+	hash := src.root.Digest.String()
+	if err = r.recordLayout(ctx, src, build, hash); err != nil {
+		return "", err
+	}
+
+	dst, err := r.repository(build.Name)
 	if err != nil {
 		return "", err
 	}
 
-	hash := src.root.Digest.String()
-	if err := copyOCI(ctx, src, dst, hash, tag); err != nil {
+	if err = copyOCI(ctx, src, dst, hash, candidatePrefix+build.Source.HeadSHA); err != nil {
 		return "", err
 	}
 
 	return hash, nil
+}
+
+func (r *Registry) recordLayout(ctx context.Context, src *buildLayout, build imageBuild, hash string) error {
+	if err := verifyOCI(ctx, src, hash); err != nil {
+		return err
+	}
+
+	result, err := build.record(hash)
+	if err != nil {
+		return err
+	}
+
+	_, err = r.Put(ctx, checkRepository, result.tag, result.data)
+
+	return err
 }
 
 func openLayoutDir(path string) (*os.Root, error) {

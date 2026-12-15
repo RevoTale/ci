@@ -21,6 +21,7 @@ linters:
           allow:
             - $gostd
             - github.com/RevoTale/ci/internal/buildx
+            - github.com/RevoTale/ci/internal/candidate
             - github.com/RevoTale/ci/internal/release
             - github.com/opencontainers/go-digest
             - github.com/opencontainers/image-spec/specs-go

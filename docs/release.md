@@ -22,7 +22,7 @@ flowchart TD
 
 1. [Validation](../.woodpecker/validate.yaml) covers ordinary PRs, manual runs and the two protected branches. An ordinary PR uses no publication secrets. Its [image matrix](../.woodpecker/image.yaml) tests the runtime on the builder's native platform.
 2. [Main](../.woodpecker/release-pr.yaml) uses GitHub's merged PR record. An ordinary merge maintains one release PR. `breaking` selects major, `feature`, `enhancement` or `refactor` selects minor, other changes select patch. A stale main run stops. Use the newest main run to refresh the PR.
-3. The bot's push to `next-release/main` builds the candidate. Buildx exports a local OCI layout without credentials. `uci stage` puts it under `candidate-<head-sha>`. [Consumer smoke](../.woodpecker/candidate.yaml) runs the staged wrapper and base together. It tests a small fixture, including OCI labels and provenance. UCI compares candidate digests before and after smoke.
+3. The bot's push to `next-release/main` checks each candidate image separately before building. Buildx exports a local OCI layout without credentials. `uci stage` puts it under `candidate-<head-sha>`. [Consumer smoke](../.woodpecker/candidate.yaml) runs the staged wrapper and base together. It tests a small fixture, including OCI labels and provenance. UCI compares candidate digests before and after smoke.
 4. `uci seal` stores the PR number, repository, head, tree, version, environment, successful checks and artifacts in `uci/manifests`. The required `uci/candidate` status shows the manifest digest. Check the latest head before approving. A new release PR starts as a draft. Updating a pre-existing PR preserves its draft state.
 5. The [Go controller](../internal/release/) checks the merged tree, manifest and trusted status owner. The lightweight tag targets GitHub's exact `merge_commit_sha`, even when main has advanced. The images retain their tested candidate revision. The version comes from `CHANGELOG.md`. UCI accepts stable `vX.Y.Z` tags.
 6. [Publication](../.woodpecker/release.yaml) copies each index by digest, downloads and verifies its contents and checks both platforms. Files are restored from OCI and verified against the recorded SHA-256. GitHub Release is published last. Only the controller itself is compiled during bootstrap until a released base containing `uci` is pinned.
@@ -35,7 +35,27 @@ The workflow stores lint and unit successes in `uci/checks`. Keys include the re
 
 PRs cannot write records. Set `UCI_STATUS_OWNER` only for an enforced, pinned PR validation workflow and identical runner environment. Then main can reuse the latest Woodpecker validation success for a same-repository PR with a matching tree, trusted creator and pipeline URL. Otherwise the checks run again. A changed changelog changes the tree. Format and workflow checks still run on protected pushes.
 
-For two images the ordinary PR has four Buildx calls. The candidate has four plus the smoke fixture. Both main pushes and the tag pipeline have zero. A full restart of candidate preparation can still run Buildx again. Staging preserves an existing immutable candidate. A publication retry never invokes Buildx.
+### Candidate retries
+
+`uci preflight NAME` runs after the image's concurrency lock. A read-only step checks the open release PR, head, tree, environment, platform, version, image name and digest. The build steps receive only a decision in `.uci/build.json`. It is specific to the image and pipeline attempt. Pull requests and manual runs always build.
+
+- On a miss the builder tests the runtime and exports the release image. After both steps pass, `uci stage` validates the local layout and stores the success record in `uci/checks` before creating the private candidate tag. A lost response after the upload is safe to retry.
+- On a hit the pinned RevoTale wrapper checks mandatory metadata and skips the two Buildx actions. The plugin steps still start. Staging rechecks the protected record and digest. Smoke runs against the staged images.
+- A registry error, missing proof, changed digest or missing sealed image stops the pipeline. Keep records for the lifetime of the corresponding candidate. An interrupted build with no staged tag can run again.
+
+| Retry after switching both pins | Product Buildx calls | Smoke fixture builds |
+| --- | ---: | ---: |
+| One of two images staged | 2 | 1 |
+| Smoke failed after both images staged | 0 | 1 |
+| Publication failed | 0 | 0 |
+
+### First release
+
+This repository initially uses the official 6.1.2 builder and base v0.1.8. They predate the reuse feature. The first candidate restart can still run Buildx. The existing digest wins at staging. `task uci:bootstrap` compiles the controller only when `/usr/local/bin/uci` is absent.
+
+After the first successful release, allowlist its exact verified Buildx reference. Pin the new version and index digest in `test-image` and `candidate-image` in [image.yaml](../.woodpecker/image.yaml). Keep `uci_image` on both. Update the base pins in the workflows and the environment in [the settings](../.uci.json). Use a fresh checkout for every workflow. No changes to plugin entrypoints or builder secrets are required.
+
+Verify by restarting a protected candidate after smoke fails. Both product plugins should log `Reusing verified candidate` with their original digests. Only the smoke fixture should invoke Buildx. Check that bootstrap copies the installed controller.
 
 ## Operator setup
 
@@ -51,7 +71,7 @@ Complete these steps **before enabling release writes**. The repository cannot g
 | --- | --- |
 | `uci_read_token` | Protected pushes, read PRs, commits and statuses |
 | `uci_store_username`, `uci_store_password` | Write private records on protected pushes, archive superseded candidate tags |
-| `uci_reader_username`, `uci_reader_password` | Read private manifests and artifacts during smoke, main and tag verification |
+| `uci_reader_username`, `uci_reader_password` | Read private records and artifacts during preflight, smoke, main and tag verification |
 | `uci_status_token` | Candidate only, read the PR and write commit statuses as `UCI_CANDIDATE_OWNER` |
 | `forge_token` | Main and protected tags, contents and PR writes plus status reads |
 | `registry_username`, `registry_password` | Publish to GHCR on protected tags only |
@@ -80,7 +100,7 @@ For a file-only project, use settings such as
 {"environment":"pinned-toolchain-and-runner-v1","images":[],"files":["dist/app-linux-arm64","dist/app-linux-amd64"]}
 ```
 
-Run `task build`, `task test:artifact` and `uci seal` in order in the same protected candidate workspace after validation. Use unique filenames. Only the seal step needs credentials. Omit image steps and public registry credentials. For images, run `uci version`, export the layout, run `uci stage NAME`, then `uci snapshot`, the project's consumer smoke and `uci seal`.
+Run `task build`, `task test:artifact` and `uci seal` in order in the same protected candidate workspace after validation. Use unique filenames. Only the seal step needs credentials. Omit image steps and public registry credentials. For images, run `uci version` and `uci preflight NAME`. Use the pinned wrapper with `uci_image: NAME` on both the native test and the multi-platform export to `.uci/layout`. Run `uci stage NAME` in that same workspace. After all images are staged, run `uci snapshot`, the project's consumer smoke and `uci seal`.
 
 ## Historical verification
 

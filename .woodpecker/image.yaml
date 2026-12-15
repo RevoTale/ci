@@ -26,6 +26,11 @@ variables:
   - &build-settings
     context: ${BUILD_CONTEXT}
     dockerfile: ${DOCKERFILE}
+    title: ${CI_REPO_NAME}
+    description: ${IMAGE_DESCRIPTION}
+    authors: Liakhovskyi Vladyslav
+    licenses: MIT
+    # The official first-release builder still needs explicit labels.
     labels:
       - org.opencontainers.image.title=${CI_REPO_NAME}
       - org.opencontainers.image.description=${IMAGE_DESCRIPTION}
@@ -43,13 +48,24 @@ steps:
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
     when: [*candidate]
     commands:
-      - go build -trimpath -o .uci/uci ./cmd/uci
+      - task uci:bootstrap
       - .uci/uci version
+
+  - name: preflight
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    when: [*candidate]
+    environment:
+      UCI_TOKEN: {from_secret: uci_read_token}
+      UCI_STORE_USERNAME: {from_secret: uci_reader_username}
+      UCI_STORE_PASSWORD: {from_secret: uci_reader_password}
+    commands:
+      - .uci/uci preflight ${IMAGE_NAME}
 
   - name: test-image
     image: woodpeckerci/plugin-docker-buildx:6.1.2@sha256:d26b69cbe748b8a219c707e7889d5ffb3f9214bc3c480c30fe857ff85954267c
     settings:
       <<: *build-settings
+      uci_image: ${IMAGE_NAME}
       target: artifact-test
       dry_run: true
       cache_to: type=local,dest=.build-cache,mode=max
@@ -69,6 +85,7 @@ steps:
     settings:
       <<: *build-settings
       target: release
+      uci_image: ${IMAGE_NAME}
       env_file: .uci/version.env
       platforms: linux/arm64,linux/amd64
       dry_run: true

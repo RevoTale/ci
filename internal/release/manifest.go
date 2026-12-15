@@ -61,33 +61,6 @@ func sameNames[V any](entries map[string]V, names []string) bool {
 	return slices.Equal(slices.Sorted(maps.Keys(entries)), sorted)
 }
 
-// Stage stores a multi-platform layout only under the release PR head.
-func (c Cycle) Stage(ctx context.Context, image, path string) error {
-	if !slices.Contains(c.Images, image) {
-		return errInput
-	}
-
-	if _, err := c.revision(ctx); err != nil {
-		return err
-	}
-
-	tag := candidatePrefix + c.Commit
-
-	existing, err := c.Store.Resolve(ctx, image, tag)
-	if err != nil {
-		return err
-	}
-
-	if existing == "" {
-		existing, err = c.Store.PublishLayout(ctx, image, tag, path)
-		if err != nil {
-			return err
-		}
-	}
-
-	return c.Store.VerifyImage(ctx, image, existing)
-}
-
 // Seal runs only after artifact and consumer tests have succeeded.
 func (c Cycle) Seal(ctx context.Context, tag string) (string, error) {
 	source, err := c.revision(ctx)
@@ -396,10 +369,8 @@ func (c Cycle) checkStatus(ctx context.Context, sha, hash string) error {
 }
 
 func (c Cycle) restoreFiles(ctx context.Context, plan Manifest) (map[string]string, error) {
-	const private = 0o700
-
-	if err := os.MkdirAll(workDir, private); err != nil {
-		return nil, fmt.Errorf("prepare assets: %w", err)
+	if err := prepareWorkspace(); err != nil {
+		return nil, err
 	}
 
 	files := make(map[string]string, len(plan.Files))

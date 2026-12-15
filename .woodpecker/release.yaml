@@ -11,7 +11,7 @@ steps:
   - name: bootstrap
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
     commands:
-      - go build -trimpath -o .uci/uci ./cmd/uci
+      - task uci:bootstrap
 
   - name: promote
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
