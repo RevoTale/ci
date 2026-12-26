@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -13,33 +14,41 @@ const (
 	retiredImage = "base"
 	retiredHash  = "sha256:" + githubHash
 	retiredFile  = assetPrefix + "cli"
+	middleHead   = "0bf97d9d3a17be41159ccf1f4f3dd9e6425b2f40"
 )
 
 type retirement struct {
-	moved  []string
-	source Source
-	fail   bool
+	tags    map[string]string
+	sources map[string]Source
+	failAt  string
+	moved   []string
+}
+
+func newRetirement(prior Source) *retirement {
+	prior.HeadSHA = merge
+
+	return &retirement{
+		tags:    map[string]string{candidatePrefix + merge: retiredHash},
+		sources: map[string]Source{retiredHash: prior},
+	}
 }
 
 func (r *retirement) Resolve(_ context.Context, repo, tag string) (string, error) {
-	if repo != planRepo || tag != candidatePrefix+merge {
+	if repo != planRepo {
 		return "", errInput
 	}
 
-	if r.source.Number == 0 || slices.Contains(r.moved, planRepo) {
-		return "", nil
-	}
-
-	return retiredHash, nil
+	return r.tags[tag], nil
 }
 
 func (r *retirement) Get(_ context.Context, repo, hash string) ([]byte, error) {
-	if repo != planRepo || hash != retiredHash {
+	source, ok := r.sources[hash]
+	if repo != planRepo || !ok {
 		return nil, errInput
 	}
 
 	data, err := json.Marshal(Manifest{
-		Source: r.source,
+		Source: source,
 		Images: map[string]string{retiredImage: retiredHash},
 		Files:  map[string]File{"bin/cli": {Digest: retiredHash}},
 	})
@@ -51,11 +60,23 @@ func (r *retirement) Get(_ context.Context, repo, hash string) ([]byte, error) {
 }
 
 func (r *retirement) Archive(_ context.Context, repo, hash, old, obsolete string) error {
-	if old != candidatePrefix+merge || obsolete != "obsolete-"+merge || hash != retiredHash {
+	sha := strings.TrimPrefix(old, candidatePrefix)
+	if r.tags[old] == "" || obsolete != obsoletePrefix+sha {
 		return errInput
 	}
 
-	if r.fail && repo == retiredFile {
+	if repo == planRepo {
+		if r.tags[old] != hash {
+			return errInput
+		}
+
+		r.tags[obsolete] = hash
+		delete(r.tags, old)
+	} else if hash != retiredHash {
+		return errInput
+	}
+
+	if r.failAt == sha && repo == retiredFile {
 		return context.DeadlineExceeded
 	}
 
@@ -66,43 +87,83 @@ func (r *retirement) Archive(_ context.Context, repo, hash, old, obsolete string
 	return nil
 }
 
-func retirementFixture(t *testing.T) *GitHub {
+func retirementFixture(t *testing.T, history ...githubExchange) *GitHub {
 	t.Helper()
 
-	return githubFixture(t,
-		githubGet("/git/commits/"+merge, `{"message":"🎉 Release 0.1.9","tree":{"sha":"`+githubTree+`"}}`),
+	return githubFixture(t, slices.Concat(history, retirementChecks())...)
+}
+
+func retirementChecks() []githubExchange {
+	return []githubExchange{
 		prepareHead(testBase, later),
 		githubGet("/pulls", "["+githubPullJSON+`,"state":"open"}]`),
 		prepareHead(testBase, later),
 		githubGet("/compare/"+later+"..."+head,
 			`{"status":"ahead","merge_base_commit":{"sha":"`+later+`"}}`),
 		githubGet("/git/commits/"+head, `{"sha":"`+head+`","tree":{"sha":"`+githubTree+`"}}`),
-	)
+	}
 }
 
-func TestRetireRetry(t *testing.T) {
+func middleCommit() githubExchange {
+	return githubGet("/git/commits/"+middleHead, `{"message":"🎉 Release 0.1.10","tree":{"sha":"`+githubTree+
+		`"},"parents":[{"sha":"`+later+`"},{"sha":"`+merge+`"}]}`)
+}
+
+func firstCommit() githubExchange {
+	return githubGet("/git/commits/"+merge, `{"message":"🎉 Release 0.1.9","tree":{"sha":"`+githubTree+`"}}`)
+}
+
+func TestRetireRetryAcrossUnsealedRevision(t *testing.T) {
 	t.Parallel()
 
 	current := Source{Repo: testRepo, Base: testBase, Number: 15, HeadSHA: head, Tree: githubTree}
-	store := &retirement{source: current, fail: true}
-	store.source.HeadSHA = merge
+	store := newRetirement(current)
+	store.failAt = merge
 
 	run := func() error {
-		return retirementFixture(t).retirePrevious(t.Context(), store, current, later, merge)
+		client := retirementFixture(t, middleCommit(), firstCommit())
+
+		return client.retirePrevious(t.Context(), store, current, later, middleHead)
 	}
 
 	if err := run(); !errors.Is(err, context.DeadlineExceeded) || !slices.Equal(store.moved, []string{retiredImage}) {
 		t.Fatalf("manifest must remain available: %v, %v", store.moved, err)
 	}
 
-	store.fail = false
+	store.failAt = ""
 
 	if err := run(); err != nil || !slices.Equal(store.moved, []string{retiredImage, retiredFile, planRepo}) {
 		t.Fatalf("retry failed: %v, %v", store.moved, err)
 	}
 
-	if err := githubFixture(t).retirePrevious(t.Context(), store, current, later, merge); err != nil {
+	if err := githubFixture(t, middleCommit()).retirePrevious(t.Context(), store, current, later, middleHead); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRetireInterruptedSeal(t *testing.T) {
+	t.Parallel()
+
+	current := Source{Repo: testRepo, Base: testBase, Number: 15, HeadSHA: head, Tree: githubTree}
+	store := newRetirement(current)
+	middle := current
+	middle.HeadSHA = middleHead
+	hash := "sha256:" + strings.Repeat("a", 64)
+	store.sources[hash], store.tags[candidatePrefix+middleHead] = middle, hash
+	store.failAt = middleHead
+
+	history := append([]githubExchange{middleCommit(), firstCommit()}, retirementChecks()...)
+	client := retirementFixture(t, history...)
+	err := client.retirePrevious(t.Context(), store, current, later, middleHead)
+	if !errors.Is(err, context.DeadlineExceeded) || store.tags[obsoletePrefix+merge] != retiredHash {
+		t.Fatalf("expected the oldest manifest to be archived first: %v, %v", store.tags, err)
+	}
+
+	store.failAt = ""
+	client = retirementFixture(t, middleCommit())
+	err = client.retirePrevious(t.Context(), store, current, later, middleHead)
+	if err != nil || store.tags[obsoletePrefix+middleHead] != hash {
+		t.Fatalf("failed to resume retirement: %v, %v", store.tags, err)
 	}
 }
 
@@ -110,11 +171,11 @@ func TestRetireIgnoresAnotherPull(t *testing.T) {
 	t.Parallel()
 
 	current := Source{Repo: testRepo, Base: testBase, Number: 15, HeadSHA: head, Tree: githubTree}
-	store := &retirement{source: current}
-	store.source.HeadSHA = merge
-	store.source.Number++
+	prior := current
+	prior.Number--
+	store := newRetirement(prior)
 
-	if err := githubFixture(t).retirePrevious(t.Context(), store, current, later, merge); err != nil {
+	if err := githubFixture(t, middleCommit()).retirePrevious(t.Context(), store, current, later, middleHead); err != nil {
 		t.Fatal(err)
 	}
 

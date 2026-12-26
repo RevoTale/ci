@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -13,6 +14,8 @@ type candidateStore interface {
 	Get(ctx context.Context, repo, digest string) ([]byte, error)
 	Archive(ctx context.Context, repo, digest, tag, obsolete string) error
 }
+
+const obsoletePrefix = "obsolete-"
 
 // Prepare writes the protected base first and the previous release PR head second.
 func (c Cycle) retire(ctx context.Context, current Source) error {
@@ -26,52 +29,97 @@ func (c Cycle) retire(ctx context.Context, current Source) error {
 		return err
 	}
 
-	if !releaseUpdate(tip, current) {
+	if tip.Tree.SHA != current.Tree {
+		return errUnverified
+	}
+
+	old := previousHead(tip)
+	if old == "" {
 		return nil
 	}
 
-	base, old := tip.Parents[0].SHA, tip.Parents[1].SHA
-	if !commitSHA(old) || old == base || old == c.Commit {
-		return nil
-	}
-
-	return c.Forge.retirePrevious(ctx, c.Store, current, base, old)
+	return c.Forge.retirePrevious(ctx, c.Store, current, tip.Parents[0].SHA, old)
 }
 
-func releaseUpdate(tip changeCommit, current Source) bool {
+func previousHead(tip changeCommit) string {
 	const parentCount = 2
 
 	version, generated := strings.CutPrefix(tip.Message, releaseTitle)
+	if len(tip.Parents) != parentCount || !generated || !ValidTag("v"+version) ||
+		tip.Parents[0].SHA == tip.Parents[1].SHA {
+		return ""
+	}
 
-	return len(tip.Parents) == parentCount && generated && ValidTag("v"+version) && tip.Tree.SHA == current.Tree
+	return tip.Parents[1].SHA
+}
+
+type superseded struct {
+	hash string
+	plan Manifest
 }
 
 func (g *GitHub) retirePrevious(ctx context.Context, store candidateStore, current Source, base, old string) error {
+	pending := make([]superseded, 0)
+	seen := map[string]bool{base: true, current.HeadSHA: true}
+	for commitSHA(old) && !seen[old] {
+		seen[old] = true
+
+		item, next, err := g.previousCandidate(ctx, store, current, old)
+		if err != nil {
+			return err
+		}
+
+		if item.hash != "" {
+			pending = append(pending, item)
+		}
+
+		old = next
+	}
+
+	// Archive oldest first. An archived manifest then ends the walk even after a retry.
+	for _, item := range slices.Backward(pending) {
+		if err := g.verifyUpdate(ctx, current, base); err != nil {
+			return err
+		}
+
+		if err := archivePlan(ctx, store, item.plan, item.hash); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (g *GitHub) previousCandidate(
+	ctx context.Context, store candidateStore, current Source, old string,
+) (superseded, string, error) {
 	hash, err := store.Resolve(ctx, planRepo, candidatePrefix+old)
 	if err != nil {
-		return fmt.Errorf("resolve prior release manifest: %w", err)
+		return superseded{}, "", fmt.Errorf("resolve prior release manifest: %w", err)
 	}
 
 	if hash == "" {
-		return nil
+		archived, err := store.Resolve(ctx, planRepo, obsoletePrefix+old)
+		if err != nil || archived != "" {
+			return superseded{}, "", err
+		}
+
+		// This revision failed before sealing. Follow only the bot's second parent.
+		return g.previousCommit(ctx, old, superseded{})
 	}
 
 	plan, err := priorManifest(ctx, store, hash)
 	if err != nil {
-		return err
+		return superseded{}, "", err
 	}
 
 	prior := plan.Source
 	if prior.HeadSHA != old || prior.Number != current.Number ||
 		prior.Base != current.Base || prior.Repo != current.Repo {
-		return nil
+		return superseded{}, "", nil
 	}
 
-	if err = g.verifyUpdate(ctx, current, base, prior); err != nil {
-		return err
-	}
-
-	return archivePlan(ctx, store, plan, hash)
+	return g.previousCommit(ctx, old, superseded{plan: plan, hash: hash})
 }
 
 func priorManifest(ctx context.Context, store candidateStore, hash string) (Manifest, error) {
@@ -89,17 +137,22 @@ func priorManifest(ctx context.Context, store candidateStore, hash string) (Mani
 	return plan, nil
 }
 
-func (g *GitHub) verifyUpdate(ctx context.Context, current Source, base string, prior Source) error {
+func (g *GitHub) previousCommit(ctx context.Context, old string, item superseded) (superseded, string, error) {
 	var commit changeCommit
 
-	if err := g.Do(ctx, http.MethodGet, "/git/commits/"+prior.HeadSHA, nil, &commit); err != nil {
-		return err
+	if err := g.Do(ctx, http.MethodGet, "/git/commits/"+old, nil, &commit); err != nil {
+		return superseded{}, "", err
 	}
 
-	if !commitSHA(prior.Tree) || commit.Tree.SHA != prior.Tree || !strings.HasPrefix(commit.Message, releaseTitle) {
-		return errUnverified
+	if item.hash != "" && (!commitSHA(commit.Tree.SHA) || commit.Tree.SHA != item.plan.Source.Tree ||
+		!strings.HasPrefix(commit.Message, releaseTitle)) {
+		return superseded{}, "", errUnverified
 	}
 
+	return item, previousHead(commit), nil
+}
+
+func (g *GitHub) verifyUpdate(ctx context.Context, current Source, base string) error {
 	if err := g.checkTip(ctx, current.Base, base); err != nil {
 		return err
 	}
@@ -117,7 +170,7 @@ func (g *GitHub) verifyUpdate(ctx context.Context, current Source, base string, 
 }
 
 func archivePlan(ctx context.Context, store candidateStore, plan Manifest, hash string) error {
-	old, obsolete := candidatePrefix+plan.Source.HeadSHA, "obsolete-"+plan.Source.HeadSHA
+	old, obsolete := candidatePrefix+plan.Source.HeadSHA, obsoletePrefix+plan.Source.HeadSHA
 
 	for repo, digest := range plan.Images {
 		if err := store.Archive(ctx, repo, digest, old, obsolete); err != nil {
