@@ -24,7 +24,15 @@
 | Release PR merge | validate, checks, release-pr | Verify the approved tree, statuses at merge and availability of all source content. Tag the exact GitHub `merge_commit_sha`. |
 | Stable tag `vX.Y.Z` | [release](../.woodpecker/release.yaml) | Copy each index by digest. Verify both platforms as a consumer and files by SHA-256. Publish GitHub Release last. |
 
-**Version.** `breaking` selects major, `feature`, `enhancement` or `refactor` selects minor, other changes select patch. UCI writes the version to `CHANGELOG.md`. A new release PR starts as a draft. An existing PR keeps its draft state.
+**Version.** A new project starts at `v0.1.0`. A previous `v0.0.x` also advances to `v0.1.0`. After that, the highest change since the last release wins.
+
+| PR label | Next version from `v0.1.9` |
+| --- | --- |
+| `breaking` | `v1.0.0` |
+| `feature`, `enhancement` or `refactor` | `v0.2.0` |
+| Any other label or none | `v0.1.10` |
+
+UCI writes the version to `CHANGELOG.md`. A new release PR starts as a draft. An existing PR keeps its draft state.
 
 **Candidate.** Buildx exports a local OCI layout without credentials. `uci stage` stores it as `candidate-<head-sha>`. Smoke builds a small consumer with the staged wrapper and base, checking OCI labels and provenance. UCI compares digests before and after smoke.
 
