@@ -1,0 +1,15 @@
+when:
+  - event: push
+    branch: next-release/${CI_REPO_DEFAULT_BRANCH}
+
+depends_on: [candidate]
+skip_clone: true
+
+labels:
+  platform: linux/arm64
+
+steps:
+  - name: ready
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    commands:
+      - echo "Consumer smoke passed and the manifest was sealed for ${CI_COMMIT_SHA}"

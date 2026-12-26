@@ -18,9 +18,9 @@
 
 | Event | Workflows | Result |
 | --- | --- | --- |
-| Ordinary PR or manual run | [validate](../.woodpecker/validate.yaml), [image](../.woodpecker/image.yaml) | Lint, unit, native artifact tests and builds. No publication credentials. |
+| Ordinary PR or manual run | [validate](../.woodpecker/validate.yaml), [image](../.woodpecker/image.yaml), [pr-ready](../.woodpecker/pr-ready.yaml) on PRs only | Lint, unit, native artifact tests and builds. No publication credentials. |
 | Ordinary merge to main | validate, [checks](../.woodpecker/checks.yaml), [release-pr](../.woodpecker/release-pr.yaml) | Update the cumulative release PR. Only the latest main run can refresh it. |
-| Protected push to `next-release/main` | validate, checks, image, [candidate](../.woodpecker/candidate.yaml) | Stage ARM64 and AMD64 images privately, run consumer smoke and seal the manifest. |
+| Protected push to `next-release/main` | validate, checks, image, [candidate](../.woodpecker/candidate.yaml), [release-ready](../.woodpecker/release-ready.yaml) | Stage ARM64 and AMD64 images privately, run consumer smoke and seal the manifest. |
 | Release PR merge | validate, checks, release-pr | Verify the approved tree, statuses at merge and availability of all source content. Tag the exact GitHub `merge_commit_sha`. |
 | Stable tag `vX.Y.Z` | [release](../.woodpecker/release.yaml) | Copy each index by digest. Verify both platforms as a consumer and files by SHA-256. Publish GitHub Release last. |
 
@@ -48,7 +48,7 @@ Each protected job reads its matching record first. A hit skips the task and the
 
 ### Candidate approval
 
-On the current release PR head, open both checks. They must link to the same successful workflow in the latest protected push.
+GitHub requires [`ci/ready`](readiness.md#required-merge-check) for merge. UCI verifies two separate statuses on the current release PR head. Both must link to the same successful candidate workflow in the latest protected push.
 
 | GitHub status | Who sets it | What to check |
 | --- | --- | --- |
@@ -99,7 +99,7 @@ Complete these steps **before enabling release writes**. The repository cannot g
 - In Woodpecker, hold untrusted runs for a trusted team member to check the exact SHA and workflow. Repeat for new commits. Approval admits the whole pipeline. Let validation pass before Docker runs.
 - In GitHub, require PRs into main and checks against the current base. Reserve `next-release/main` for the release writer in this repository. Reject forks using that name. Only the publisher can create stable tags. Deny moving or deleting them.
 - **Optional review.** Configure a separate reviewer workflow in the repository. GitHub can require its status. The reviewer owns any override and must report success before a required check clears. A successful review grants no builder privileges.
-- Set `UCI_CANDIDATE_OWNER` to the GitHub login posting `uci/candidate` and `UCI_WOODPECKER_OWNER` to the login posting Woodpecker statuses. Supply both non-secret logins to `uci main` and `uci publish`. Keep the default Woodpecker status format. Only `UCI_STATUS_OWNER` opts into PR reuse. Wait for the new candidate before merging a legacy release PR.
+- Set `UCI_CANDIDATE_OWNER` to the GitHub login posting `uci/candidate` and `UCI_WOODPECKER_OWNER` to the login posting Woodpecker statuses. Supply both non-secret logins to `uci main` and `uci publish`. Configure [`ci/ready`](readiness.md#required-merge-check) for this repository. Keep the default names for validation and candidate statuses. Only `UCI_STATUS_OWNER` opts into PR reuse. Wait for the new candidate before merging a legacy release PR.
 - Set the non-secret `UCI_REGISTRY` at [workflow evaluation](https://woodpecker-ci.org/docs/usage/environment), e.g. `registry.example/team` without a scheme or trailing slash. Each project appends its own path. Here the steps pass `registry.example/team/revotale/ci` as `UCI_STORE`. `UCI_PUBLIC` is the destination prefix, here `ghcr.io/revotale/ci`. Both require credentials. Enforce immutable candidate and release tags, a single authorized writer and TLS. No registry implementation is required by name.
 - Protect [secrets](https://woodpecker-ci.org/docs/usage/security-boundaries) by event **and** trusted ref and configuration. Event-only restrictions allow other pushes to request the same secrets in their own YAML. Restrict pushers or enforce this at the server. Never approve arbitrary workflows with these credentials.
 

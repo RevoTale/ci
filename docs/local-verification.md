@@ -29,7 +29,8 @@ woodpecker-cli --disable-update-check exec \
   .woodpecker
 ```
 
-This runs validation and both image matrix entries. The PR event excludes
+This runs validation, both image matrix entries and `pr-ready`. The CLI does
+not post [`ci/ready`](readiness.md#required-merge-check) to GitHub. The PR event excludes
 registry publication and the release-PR workflow. Do not supply production
 secrets for this check.
 

@@ -74,14 +74,16 @@ Add [optional steps](docs/optional-steps.md) for capabilities the project uses.
 ```mermaid
 flowchart TD
     A["Allow the PR run in Woodpecker"] --> B["Validate, then build on the isolated host"]
-    B --> C["Merge to main"]
+    B -->|ci/ready| C["Merge to main"]
     C --> D["Update one release PR"]
     D --> E["Test natively, stage ARM64 + AMD64"]
     E --> F["Consumer smoke and manifest digest"]
-    F --> G["Merge release PR"]
+    F -->|ci/ready| G["Merge release PR"]
     G --> H["Tag the GitHub merge SHA"]
     H --> I["Copy by digest, verify, publish GitHub Release"]
 ```
+
+In this repository, [`ci/ready`](docs/readiness.md#required-merge-check) waits for both native images on an ordinary PR or the tested candidate on a release PR. AI review is separate.
 
 The pinned v0.1.8 base has no `uci` command. Keep your current publisher until
 a release containing UCI passes smoke and you complete [operator setup](docs/release.md#operator-setup).

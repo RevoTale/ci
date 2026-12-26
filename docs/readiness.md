@@ -6,7 +6,7 @@ Use this checklist after [operator setup](release.md#operator-setup). Keep the c
 
 | Where | Required result |
 | --- | --- |
-| GitHub | Require PRs into `main` and an up-to-date base. Only the release bot can update `next-release/main`. Only the publisher can create stable tags. Nobody can move or delete them. |
+| GitHub | Require PRs into `main`, an up-to-date base and [`ci/ready`](#required-merge-check). Only the release bot can update `next-release/main`. Only the publisher can create stable tags. Nobody can move or delete them. |
 | Optional AI review | The repository runs its own review workflow. GitHub blocks a failed review only when its status is required. |
 | Woodpecker | Use an isolated builder. Keep repository trust off. Hold untrusted runs and the release branch push until approved. Disable cancellation of previous **push** pipelines so a later merge cannot interrupt tagging. Cancellation for ordinary PRs is optional. |
 | Private OCI | Set `UCI_REGISTRY` before YAML evaluation. Verify the staging account can write and the reader can pull. Neither PR code nor Buildx receives those credentials. Candidate tags must be immutable. |
@@ -16,15 +16,37 @@ For RevoTale/ci, check [main](https://api.github.com/repos/RevoTale/ci/branches/
 
 In [Woodpecker settings](https://woodpecker-ci.org/docs/usage/project-settings), `forks` alone lets internal pushes run immediately. Use approval for all events without a bot exemption to hold the candidate push, or enforce the same restriction externally. Approval holds a whole pipeline. The server must enforce privileged execution independently of the YAML.
 
+## Required merge check
+
+GitHub requires the same check on both kinds of PR. Woodpecker reports it from the last workflow for that event.
+
+| Event | What must pass before `ci/ready` |
+| --- | --- |
+| Ordinary PR | Validation and both native image jobs → [pr-ready](../.woodpecker/pr-ready.yaml) |
+| Protected push to `next-release/main` | Both staged images, consumer smoke and manifest seal → [release-ready](../.woodpecker/release-ready.yaml) |
+
+The final workflows have no checkout, secrets or tests. A manual run cannot satisfy the check. Keep both dependencies mandatory.
+
+Set this [server option](https://woodpecker-ci.org/docs/administration/configuration/server#status_context_format) under the Woodpecker server's Compose `environment` and recreate the server. It changes only these two statuses in `RevoTale/ci`.
+
+```yaml
+WOODPECKER_STATUS_CONTEXT_FORMAT: >-
+  {{if and (eq .owner "RevoTale") (eq .repo "ci") (eq .axis_id 0)
+  (or (and (eq .event "pr") (eq .workflow "pr-ready"))
+  (and (eq .event "push") (eq .workflow "release-ready")))}}ci/ready{{else}}{{ .context }}/{{ .event }}/{{ .workflow }}{{if not (eq .axis_id 0)}}/{{.axis_id}}{{end}}{{end}}
+```
+
+Verify that GitHub shows `ci/ready` pending while the run awaits approval. If you see `ci/woodpecker/pr/pr-ready` or `ci/woodpecker/push/release-ready`, check the server setting and retry the original event. Keep the [two candidate statuses](release.md#candidate-approval) unchanged.
+
 ## Before merging an ordinary PR
 
 1. Confirm Woodpecker holds the run before any privileged step. Check the source, SHA and workflow before approving it. A new commit must be held again.
-2. Verify that validation and both image jobs pass for the current revision. An AI review, if enabled, runs independently. Check GitHub's required statuses before merging.
+2. Verify that `ci/ready` follows both image jobs on the current revision. An AI review, if enabled, runs independently.
 
 ## Before merging a release PR
 
 1. Wait for the protected push to update the release PR. A pre-existing PR may already be marked ready. Ignore checks on its old head.
-2. Compare the latest protected push for that head in [Woodpecker](https://ci.revotale.com/repos/4) with both [GitHub statuses](release.md#candidate-approval). Require the same workflow URL, successful smoke for images and a manifest digest. Hold the merge if a newer run is blocked, missing or unsuccessful.
+2. Wait for `ci/ready`. Compare the latest protected push for that head in [Woodpecker](https://ci.revotale.com/repos/4) with both [candidate statuses](release.md#candidate-approval). Require the same candidate workflow URL, successful smoke for images and a manifest digest. Hold the merge if a newer run is blocked, missing or unsuccessful.
 3. In a test repository, restart a successful candidate and interrupt smoke. The previous green result must no longer allow merge. Restore access and retry. The candidate digest must stay the same.
 
 ## After publication

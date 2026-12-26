@@ -31,6 +31,7 @@ Current agreed decisions. Implementation may still be pending.
 | Use Go for necessary custom logic, with named functions, strict golangci-lint, gofmt and go fix checks. | Keep the small amount of custom code readable and checked. |
 | Validate PRs, default-branch pushes and manual runs. Publish artifacts from tags after checks pass. | Avoid duplicate push and PR checks on working branches while keeping default-branch validation and release preparation. |
 | Require a pull request for every change to `main`. Disallow direct pushes. | A single path into `main` simplifies trust checks and reuse of PR results. |
+| Require one Woodpecker status, `ci/ready`, on `RevoTale/ci`. Wait for both native builds on ordinary PRs and the sealed candidate on release PRs. | GitHub can block either kind of PR without repeating checks or requiring a reviewer. |
 | Test the result of merging each PR into the current target branch. | Catch integration issues before merge and reuse successful checks afterward when all inputs match. |
 | When the target branch changes, check whether PR results are still current at the next PR commit or before merge, whichever comes first. | Avoid rerunning CI for idle PRs while ensuring the merge result has passed all required checks. |
 | After merge, rerun only required checks whose success CI cannot verify for the same inputs and environment. | Keep CI running automatically when results are missing while preserving every required check. |
