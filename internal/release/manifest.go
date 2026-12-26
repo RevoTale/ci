@@ -31,7 +31,7 @@ var errPlan = errors.New("release manifest missing, stale or inconsistent")
 // their configured registry prefixes. File paths are explicit, never globs.
 type Cycle struct {
 	Forge                            *GitHub
-	Store, Public                    *Registry
+	Store, Public, Reader            *Registry
 	Commit, Tree, Environment, Owner string
 	Images, Files                    []string
 }
@@ -106,7 +106,7 @@ func (c Cycle) Load(ctx context.Context, pull Merge, tag string) (Manifest, erro
 		return plan, errors.Join(errPlan, err)
 	}
 
-	if err = c.checkStatus(ctx, pull.Source.HeadSHA, hash); err != nil {
+	if err = c.Forge.candidateStatus(ctx, pull.Source.HeadSHA, c.Owner, hash, pull.MergedAt); err != nil {
 		return plan, err
 	}
 
@@ -141,6 +141,10 @@ func (c Cycle) Main(ctx context.Context) error {
 
 	plan, err := c.Load(ctx, pull, tag)
 	if err != nil {
+		return err
+	}
+
+	if err = c.Store.checkSources(ctx, plan); err != nil {
 		return err
 	}
 
@@ -208,7 +212,7 @@ func (c Cycle) save(ctx context.Context, plan Manifest) (string, error) {
 		return "", err
 	}
 
-	return hash, c.attest(ctx, hash)
+	return hash, c.report(ctx, successState, hash)
 }
 
 func (c Cycle) matches(plan Manifest, source Source, tag string) bool {
@@ -291,10 +295,10 @@ func verifiedSnapshot(images map[string]string) bool {
 }
 
 func (c Cycle) collectArtifacts(ctx context.Context, plan *Manifest) error {
-	ref := candidatePrefix + c.Commit
-
 	for _, image := range c.Images {
-		hash, err := c.Store.Resolve(ctx, image, ref)
+		build := imageBuild{Name: image, Version: plan.Version, Environment: c.Environment, Source: plan.Source}
+
+		hash, err := build.verified(ctx, c.Store)
 		if err != nil || !validDigest(hash) {
 			return errors.Join(errPlan, err)
 		}
@@ -313,39 +317,15 @@ func (c Cycle) collectArtifacts(ctx context.Context, plan *Manifest) error {
 	return nil
 }
 
-func (c Cycle) attest(ctx context.Context, hash string) error {
-	if !validDigest(hash) {
+func (c Cycle) report(ctx context.Context, state, description string) error {
+	target := os.Getenv("CI_PIPELINE_URL") + "/" + os.Getenv("CI_WORKFLOW_NUMBER")
+	if !trustedTarget(target) || (state == successState && !validDigest(description)) {
 		return errPlan
 	}
 
-	request := map[string]string{"context": planStatus, "state": successState, "description": hash}
+	request := map[string]string{"context": planStatus, "state": state, "description": description, "target_url": target}
 
 	return c.Forge.Do(ctx, http.MethodPost, "/statuses/"+c.Commit, request, nil)
-}
-
-func (c Cycle) checkStatus(ctx context.Context, sha, hash string) error {
-	type status struct {
-		Creator                     struct{ Login string }
-		Context, State, Description string
-	}
-
-	items, err := githubList[status](ctx, c.Forge, "/commits/"+sha+"/statuses")
-	if err != nil {
-		return err
-	}
-
-	for _, item := range items {
-		if item.Context == planStatus {
-			if c.Owner != "" && strings.EqualFold(item.Creator.Login, c.Owner) &&
-				item.State == successState && item.Description == hash {
-				return nil
-			}
-
-			break
-		}
-	}
-
-	return errPlan
 }
 
 func (c Cycle) restoreFiles(ctx context.Context, plan Manifest) (map[string]string, error) {
@@ -374,7 +354,7 @@ func (c Cycle) restoreFiles(ctx context.Context, plan Manifest) (map[string]stri
 	return files, nil
 }
 
-func (c Cycle) promote(ctx context.Context, plan Manifest) error {
+func (c Cycle) checkDestinations(ctx context.Context, plan Manifest) error {
 	for name, hash := range plan.Images {
 		if !validDigest(hash) {
 			return errPlan
@@ -384,6 +364,20 @@ func (c Cycle) promote(ctx context.Context, plan Manifest) error {
 		if err != nil || (actual != "" && actual != hash) {
 			return errors.Join(errConflict, err)
 		}
+
+		if actual == "" {
+			if err := c.Store.checkSource(ctx, name, hash); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func (c Cycle) promote(ctx context.Context, plan Manifest) error {
+	if err := c.checkDestinations(ctx, plan); err != nil {
+		return err
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(plan.Images)) {
@@ -392,7 +386,7 @@ func (c Cycle) promote(ctx context.Context, plan Manifest) error {
 			return err
 		}
 
-		if err := c.Public.VerifyImage(ctx, name, hash); err != nil {
+		if err := c.Reader.verifyRelease(ctx, name, plan.Version, hash); err != nil {
 			return err
 		}
 	}

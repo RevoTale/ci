@@ -61,6 +61,7 @@ type superseded struct {
 func (g *GitHub) retirePrevious(ctx context.Context, store candidateStore, current Source, base, old string) error {
 	pending := make([]superseded, 0)
 	seen := map[string]bool{base: true, current.HeadSHA: true}
+
 	for commitSHA(old) && !seen[old] {
 		seen[old] = true
 
@@ -99,13 +100,7 @@ func (g *GitHub) previousCandidate(
 	}
 
 	if hash == "" {
-		archived, err := store.Resolve(ctx, planRepo, obsoletePrefix+old)
-		if err != nil || archived != "" {
-			return superseded{}, "", err
-		}
-
-		// This revision failed before sealing. Follow only the bot's second parent.
-		return g.previousCommit(ctx, old, superseded{})
+		return g.skipUnsealed(ctx, store, old)
 	}
 
 	plan, err := priorManifest(ctx, store, hash)
@@ -120,6 +115,20 @@ func (g *GitHub) previousCandidate(
 	}
 
 	return g.previousCommit(ctx, old, superseded{plan: plan, hash: hash})
+}
+
+func (g *GitHub) skipUnsealed(ctx context.Context, store candidateStore, old string) (superseded, string, error) {
+	archived, err := store.Resolve(ctx, planRepo, obsoletePrefix+old)
+	if err != nil {
+		return superseded{}, "", fmt.Errorf("resolve archived manifest: %w", err)
+	}
+
+	if archived != "" {
+		return superseded{}, "", nil
+	}
+
+	// This revision failed before sealing. Follow only the bot's second parent.
+	return g.previousCommit(ctx, old, superseded{})
 }
 
 func priorManifest(ctx context.Context, store candidateStore, hash string) (Manifest, error) {

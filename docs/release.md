@@ -4,11 +4,11 @@
 
 | When | Who | What to do |
 | --- | --- | --- |
-| Once per repository | Operator | Complete [operator setup](#operator-setup) before enabling release credentials. |
+| Once per repository | Operator | Complete [operator setup](#operator-setup) and [check readiness](readiness.md) before enabling release writes. |
 | Ordinary PR | Reviewer | Review the current commit. Require checks and approval for the isolated Docker build. |
 | After merge | UCI | Update the single release PR with all changes since the last version. |
 | New release PR revision | Operator | For this repository, [authorize that candidate](#approve-the-candidate-builder) for smoke. |
-| Ready to ship | Maintainer | Check the version, current head, review and green `uci/candidate` digest. Mark the draft ready and merge. |
+| Ready to ship | Maintainer | Check the version. For a bot-authored PR, get a team member’s approval on the current head. Confirm both [candidate statuses](#candidate-approval) for the current head. Mark the draft ready and merge. |
 | After merge | UCI | Tag that merge SHA, copy approved artifacts, verify and publish the GitHub release. |
 | Interrupted | Maintainer | [Restart the original event](#retry). Do not move the tag. |
 
@@ -35,9 +35,9 @@ flowchart TD
 1. [Validation](../.woodpecker/validate.yaml) covers ordinary PRs, manual runs and the two protected branches. An ordinary PR uses no publication secrets. Its [image matrix](../.woodpecker/image.yaml) tests the runtime on the builder's native platform.
 2. [Main](../.woodpecker/release-pr.yaml) uses GitHub's merged PR record. An ordinary merge maintains one release PR. `breaking` selects major, `feature`, `enhancement` or `refactor` selects minor, other changes select patch. A stale main run stops. Use the newest main run to refresh the PR.
 3. The bot's push to `next-release/main` checks each candidate image separately before building. Buildx exports a local OCI layout without credentials. `uci stage` puts it under `candidate-<head-sha>`. [Consumer smoke](../.woodpecker/candidate.yaml) runs the staged wrapper and base together. It tests a small fixture, including OCI labels and provenance. UCI compares candidate digests before and after smoke.
-4. `uci seal` verifies both protected lint and unit records, then stores the PR number, repository, head, tree, version, environment, successful checks and artifacts in `uci/manifests`. The required `uci/candidate` status shows the manifest digest. Check the latest head before approving. A new release PR starts as a draft. Updating a pre-existing PR preserves its draft state.
-5. The [Go controller](../internal/release/) checks the merged tree, manifest and trusted status owner. The lightweight tag targets GitHub's exact `merge_commit_sha`, even when main has advanced. The images retain their tested candidate revision. The version comes from `CHANGELOG.md`. UCI accepts stable `vX.Y.Z` tags.
-6. [Publication](../.woodpecker/release.yaml) copies each index by digest, downloads and verifies its contents and checks both platforms. Files are restored from OCI and verified against the recorded SHA-256. GitHub Release is published last. Only the controller itself is compiled during bootstrap until a released base containing `uci` is pinned.
+4. `uci seal` verifies the protected lint, unit and image build records, then stores the PR number, repository, head, tree, version, environment, successful checks and artifacts in `uci/manifests`. The required `uci/candidate` status shows the manifest digest. Check the latest head before approving. A new release PR starts as a draft. Updating a pre-existing PR preserves its draft state.
+5. The [Go controller](../internal/release/) checks the merged tree, manifest, both candidate statuses as of `merged_at` and availability of each source manifest and blob. The lightweight tag targets GitHub's exact `merge_commit_sha`, even when main has advanced. The images retain their tested candidate revision. The version comes from `CHANGELOG.md`. UCI accepts stable `vX.Y.Z` tags.
+6. [Publication](../.woodpecker/release.yaml) copies each index by digest. A separate client pulls the release tag with consumer access, checks the digest and verifies the contents of both platforms. Files are restored from OCI and verified against the recorded SHA-256. GitHub Release is published last. Only the controller itself is compiled during bootstrap until a released base containing `uci` is pinned.
 
 [ready-release-go](https://github.com/woodpecker-ci/plugin-ready-release-go/blob/4.2.0/src/cmd/release.ts) coupled release creation to its own ref selection. UCI controls release preparation and tag creation separately. Do not run both publishers.
 
@@ -46,6 +46,19 @@ flowchart TD
 [Protected checks](../.woodpecker/checks.yaml) store lint and unit successes independently in `uci/checks`. Keys include the repository, operation, Git tree, declared environment and actual OS/architecture. The tree covers the Taskfile, dependencies, source and workflow configuration. Bump the environment in [the settings](../.uci.json) when external inputs change. Keep metadata-dependent checks out of this cache unless their inputs are included.
 
 PRs cannot write records. Set `UCI_STATUS_OWNER` only for an enforced, pinned PR validation workflow and identical runner environment. Then main can reuse the latest Woodpecker validation success for a same-repository PR with a matching tree, trusted creator and pipeline URL. Otherwise the checks run again. A changed changelog changes the tree. Format and workflow checks still run on protected pushes.
+
+### Candidate approval
+
+On the current release PR head, open both checks. They must link to the same successful workflow in the latest protected push.
+
+| GitHub status | Who sets it | What to check |
+| --- | --- | --- |
+| `uci/candidate` | UCI | The description contains the approved manifest digest. |
+| `ci/woodpecker/push/candidate` | Woodpecker | The candidate workflow finished successfully, including smoke for images. |
+
+Validation sets `uci/candidate` to pending before artifact work. The candidate workflow reports failure or seals the manifest. An earlier failure or cancellation can leave UCI pending. Always check Woodpecker too.
+
+Before merge, `uci authorize` checks the latest reported attempt. After merge, UCI uses [GitHub statuses](https://docs.github.com/en/rest/commits/statuses) as of `merged_at`. A later restart cannot approve a missing result or invalidate an approved release. If Woodpecker cannot post to GitHub, hold the merge until the [live run and GitHub agree](readiness.md#before-merging-a-release-pr).
 
 ### Candidate retries
 
@@ -81,11 +94,11 @@ This extra approval applies when shipping the privileged Buildx plugin itself. A
 
 ## Operator setup
 
-Complete these steps **before enabling release writes**. The repository cannot grant or restrict server permissions.
+Complete these steps **before enabling release writes**. The repository cannot grant or restrict server permissions. Use [the readiness checklist](readiness.md) to verify them.
 
 - Use Woodpecker 3.21 with a separate builder host. Keep host volumes and repository-wide privilege disabled. Restrict privileged plugin execution independently of PR YAML. Allow only the exact pinned wrapper from [image.yaml](../.woodpecker/image.yaml) and the approved private candidate reference. Give the agent pull-only access to those private images. Never give pull credentials to PR commands.
-- Block untrusted execution until approval. A trusted controller outside the PR checkout runs `uci authorize` with the PR event, repo, default branch, PR number and head SHA. Set `UCI_TEAM` to the GitHub team slug, `UCI_REVIEW_BOT` to the bot login and `UCI_REVIEW_TOKEN` to a read-only token for members, repository contents and PRs. Recheck before build and merge. Require successful validation. A team approval for the current SHA can override a bot objection. AI approval alone requires verifiable internal pushes, signed team commits and an up-to-date base. Unknown origin requires human approval. The command checks existing reviews. The operator supplies the review provider and enforcement.
-- Require PRs into main and current-base checks. Reserve `next-release/main` for the bot in this repository. Reject forks using that name. Only the publisher can create stable tags. Deny moving or deleting them. Enforce one trusted merge gate that selects ordinary PR checks or the release check `uci/candidate` as appropriate. Set `UCI_CANDIDATE_OWNER` to the GitHub login that posts the latter. Requiring both checks on every PR blocks both paths. Do not merge a legacy release PR until the new candidate succeeds.
+- Block untrusted execution until approval. A trusted controller outside the PR checkout runs `uci authorize` with the PR event, repo, default branch, PR number and head SHA. Set `UCI_TEAM` to the GitHub team slug, `UCI_REVIEW_BOT` to the bot login and `UCI_REVIEW_TOKEN` to a read-only token for members, repository contents, PRs and commit statuses. Recheck before build and merge. Require successful validation. A team approval for the current SHA can override a bot objection. AI approval alone requires verifiable internal pushes, signed team commits and an up-to-date base. Unknown origin requires human approval. The command checks existing reviews. The operator supplies the review provider and enforcement.
+- Require PRs into main and current-base checks. Reserve `next-release/main` for the bot in this repository. Reject forks using that name. Only the publisher can create stable tags. Deny moving or deleting them. Use one trusted merge gate to select ordinary PR checks or the [two release statuses](#candidate-approval). Set `UCI_CANDIDATE_OWNER` to the GitHub login posting `uci/candidate` and `UCI_WOODPECKER_OWNER` to the login posting Woodpecker statuses. Supply both non-secret logins to the external `uci authorize` and to the `uci main` and `uci publish` steps. Keep the default Woodpecker status format. Only `UCI_STATUS_OWNER` opts into PR reuse. Do not merge a legacy release PR until the new candidate succeeds.
 - Set the non-secret `UCI_REGISTRY` at [workflow evaluation](https://woodpecker-ci.org/docs/usage/environment), e.g. `registry.example/team` without a scheme or trailing slash. Each project appends its own path. Here the steps pass `registry.example/team/revotale/ci` as `UCI_STORE`. `UCI_PUBLIC` is the destination prefix, here `ghcr.io/revotale/ci`. Both require credentials. Enforce immutable candidate and release tags, a single authorized writer and TLS. No registry implementation is required by name.
 - Protect [secrets](https://woodpecker-ci.org/docs/usage/security-boundaries) by event **and** trusted ref and configuration. Event-only restrictions allow other pushes to request the same secrets in their own YAML. Restrict pushers or enforce this at the server. Never approve arbitrary workflows with these credentials.
 
@@ -94,11 +107,13 @@ Complete these steps **before enabling release writes**. The repository cannot g
 | `uci_read_token` | Protected pushes, read PRs, commits and statuses |
 | `uci_store_username`, `uci_store_password` | Write private records on protected pushes, archive superseded candidate tags |
 | `uci_reader_username`, `uci_reader_password` | Read private records and artifacts during preflight, smoke, main and tag verification |
-| `uci_status_token` | Candidate only, read the PR and write commit statuses as `UCI_CANDIDATE_OWNER` |
+| `uci_status_token` | Protected candidate push only, read PRs and contents, write commit statuses as `UCI_CANDIDATE_OWNER` |
 | `forge_token` | Main and protected tags, contents and PR writes plus status reads |
 | `registry_username`, `registry_password` | Publish to GHCR on protected tags only |
 
-Use a registry supporting OCI 1.1 artifacts and tag-only deletion. Zot is one option to evaluate. The next verified revision of the same open PR moves its immediate predecessor to `obsolete-<sha>`. Configure automatic retention for obsolete tags, seven days by default. Preserve active, published and retry inputs. Review orphaned incomplete uploads separately.
+Publication always requires credentials. For public images, verification uses anonymous pulls. For private releases only, pass a separate read-only account in `UCI_CONSUMER_USERNAME` and `UCI_CONSUMER_PASSWORD` to the publish step. Never reuse the publisher token.
+
+Use a registry supporting OCI 1.1 artifacts and tag-only deletion. Zot is one option to evaluate. A verified revision marks earlier sealed candidates of the same PR `obsolete-<sha>`, even across failed revisions. Configure automatic retention for obsolete tags, seven days by default. Preserve active, published and retry inputs. Review orphaned incomplete uploads separately.
 
 ## Retry
 
@@ -109,6 +124,7 @@ Use a registry supporting OCI 1.1 artifacts and tag-only deletion. Zot is one op
 | Release PR closed without merging | Reopen that PR or prepare a fresh revision. Another PR cannot inherit the sealed manifest. |
 | Smoke or staging | Fix permissions or infrastructure and retry the candidate push. A changed source requires a new candidate. |
 | Tag creation or lost GitHub response | Retry the original merge pipeline. An identical tag is accepted. A different SHA stops the run. |
+| Consumer cannot pull the tag | Fix package visibility or the reader account. Restart the tag pipeline. The same digest is verified again. |
 | Partial image copy or asset upload | Retry the tag pipeline. Matching artifacts stay untouched. Only a known empty GitHub `starter` on the matching draft can be removed and reuploaded. A late retry preserves a newer stable release as Latest. |
 | Unexpected digest, foreign status, inconsistent draft or missing manifest | Stop and investigate. Restore the approved bytes or prepare a new version. Never move a published tag. |
 
@@ -116,7 +132,7 @@ Publication across packages is not atomic. After a retry, compare the release PR
 
 ## Consumer setup
 
-Keep workflow YAML in the consumer repository. Start with [native image checks](../examples/woodpecker.yaml) or [file checks](../examples/task-workflow.yaml). Pin a verified release containing `uci` before adding promotion. Replace the bootstrap commands with the installed `uci` binary. Use the main and tag workflows above with the consumer's own destination and secrets.
+Keep workflow YAML in the consumer repository. Start with [native image checks](../examples/woodpecker.yaml) or [file checks](../examples/task-workflow.yaml). Pin a verified release containing `uci` before adding promotion. Replace the bootstrap commands with the installed `uci` binary. Use the main and tag workflows above with the consumer's own destination and secrets. Keep the final workflow named `candidate.yaml`. Run `uci pending` on the protected release branch during validation and `uci failure` if the candidate workflow fails. The trusted workflow must require smoke before `uci seal` for images.
 
 For a file-only project, use settings such as
 

@@ -40,6 +40,28 @@ func reviewFixture(t *testing.T, pull, reviews string, extra ...githubExchange) 
 	return githubFixture(t, append(steps, extra...)...)
 }
 
+func TestReleaseApprovalRequiresLatestSmoke(t *testing.T) {
+	t.Setenv(statusOwnerEnv, "woodpecker")
+	statusEnvironment(t)
+
+	const reviews = `[{"user":` + reviewHuman + reviewApprove + `]`
+
+	pull := strings.Replace(reviewOpen(), "feature", "next-release/main", 1)
+	status := cycleStatus("sha256:" + githubHash)
+	failed := status
+	failed.response = strings.Replace(status.response, "success", "failure", 1)
+	client := reviewFixture(t, pull, reviews, failed)
+
+	if err := client.Authorize(t.Context(), 15, head, reviewSlug, reviewBot); !errors.Is(err, errPlan) {
+		t.Fatalf("approved failed smoke: %v", err)
+	}
+
+	client = reviewFixture(t, pull, reviews, status, githubGet(reviewPath, pull))
+	if err := client.Authorize(t.Context(), 15, head, reviewSlug, reviewBot); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAuthorizeInternal(t *testing.T) {
 	t.Parallel()
 

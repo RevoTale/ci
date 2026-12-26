@@ -73,6 +73,8 @@ func (store candidateRegistry) seed(t *testing.T, repo, media, name string, data
 
 	hash := digest.FromBytes(raw).String()
 	prefix := "/v2/team/" + repo
+	empty := ocispec.DescriptorEmptyJSON
+	store[prefix+"/blobs/"+empty.Digest.String()] = candidateBlob{empty.MediaType, []byte("{}")}
 	store[prefix+"/blobs/"+layer.Digest.String()] = candidateBlob{media, data}
 	store[prefix+"/manifests/"+hash] = candidateBlob{record.MediaType, raw}
 	store[prefix+"/manifests/"+candidatePrefix+head] = store[prefix+"/manifests/"+hash]
@@ -129,8 +131,19 @@ func cycleCommit(sha string) githubExchange {
 }
 
 func cycleStatus(hash string) githubExchange {
-	return githubGet("/commits/"+head+"/statuses",
-		`[{"creator":{"login":"`+checkBot+`"},"context":"uci/candidate","state":"success","description":"`+hash+`"}]`)
+	workflow := candidateReportJSON(nativeCandidateContext, "woodpecker", checkURL, successState)
+	seal := candidateReportJSON(planStatus, checkBot, checkURL, successState)
+
+	return githubGet("/commits/"+head+"/statuses", "["+workflow+","+strings.Replace(seal, statusDigest, hash, 1)+"]")
+}
+
+func statusEnvironment(t *testing.T) {
+	t.Helper()
+	t.Setenv("CI_SYSTEM_URL", checkOrigin)
+	t.Setenv("CI_REPO_ID", "4")
+	t.Setenv("CI_PIPELINE_URL", checkOrigin+"/repos/4/pipeline/90")
+	t.Setenv("CI_WORKFLOW_NUMBER", "3")
+	t.Setenv("UCI_CANDIDATE_OWNER", checkBot)
 }
 
 func cycleMerge(hash string) []githubExchange {
@@ -165,6 +178,7 @@ func TestSealRequiresProtectedChecks(t *testing.T) {
 }
 
 func TestSealRetry(t *testing.T) {
+	statusEnvironment(t)
 	t.Setenv("CI_PIPELINE_RERUNS", "1")
 
 	cycle, want := sealedCycle(t)
@@ -186,10 +200,11 @@ func TestSealRetry(t *testing.T) {
 }
 
 func TestLoadRejectsChangedInputs(t *testing.T) {
-	t.Parallel()
+	t.Setenv(statusOwnerEnv, "woodpecker")
+	statusEnvironment(t)
 
 	cycle, hash := sealedCycle(t)
-	pull := Merge{Merged: true, SHA: merge,
+	pull := Merge{Merged: true, SHA: merge, MergedAt: mergeTime(),
 		Source: Source{Repo: testRepo, Base: testBase, HeadSHA: head, Number: 15, Tree: githubTree}}
 	cycle.Forge = githubFixture(t, cycleStatus("sha256:"+githubHash), cycleStatus(hash), cycleStatus(hash))
 
@@ -216,7 +231,35 @@ func TestLoadRejectsChangedInputs(t *testing.T) {
 	}
 }
 
+func TestMissingSourceBlocksTag(t *testing.T) {
+	t.Setenv(statusOwnerEnv, "woodpecker")
+	statusEnvironment(t)
+	t.Chdir(t.TempDir())
+	writeCycleNotes(t)
+
+	cycle, hash := sealedCycle(t)
+
+	store, ok := cycle.Store.client.Client.Transport.(candidateRegistry)
+	if !ok {
+		t.Fatal("expected in-memory registry")
+	}
+
+	// Keep the sealed manifest but lose its file. No tag request is expected.
+	for key := range store {
+		if strings.Contains(key, "/"+fileRepo(cycleFile)+"/blobs/sha256:"+githubHash) {
+			delete(store, key)
+		}
+	}
+
+	cycle.Forge = githubFixture(t, cycleMerge(hash)...)
+	if err := cycle.Main(t.Context()); !errors.Is(err, errOCITag) {
+		t.Fatalf("tagged missing source: %v", err)
+	}
+}
+
 func TestMainRetryAndTagConflict(t *testing.T) {
+	t.Setenv(statusOwnerEnv, "woodpecker")
+	statusEnvironment(t)
 	t.Chdir(t.TempDir())
 	writeCycleNotes(t)
 
@@ -250,6 +293,8 @@ func publishFixture(t *testing.T, hash string, steps ...githubExchange) *GitHub 
 }
 
 func TestPublishResumesAfterUpload(t *testing.T) {
+	t.Setenv(statusOwnerEnv, "woodpecker")
+	statusEnvironment(t)
 	t.Chdir(t.TempDir())
 	writeCycleNotes(t)
 

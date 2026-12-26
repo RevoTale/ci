@@ -193,7 +193,7 @@ func (g *GitHub) addChange(ctx context.Context, changes *changeSet, sha, message
 	}
 
 	for _, pull := range pulls {
-		if pull.Base.Ref == g.Base && pull.MergeSHA == sha && pull.MergedAt != nil {
+		if pull.Base.Ref == g.Base && pull.MergeSHA == sha && !pull.MergedAt.IsZero() {
 			if g.releasePR(pull) {
 				return errHistory
 			}

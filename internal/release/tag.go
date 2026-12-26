@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"time"
 )
 
 const keySHA = "sha"
@@ -32,9 +33,10 @@ type Tags interface {
 
 // Merge is populated from GitHub after the PR has merged.
 type Merge struct {
-	SHA    string
-	Source Source
-	Merged bool
+	MergedAt time.Time
+	SHA      string
+	Source   Source
+	Merged   bool
 }
 
 // EnsureTag uses the trusted candidate and the original push, even on retry.

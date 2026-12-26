@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -59,7 +60,19 @@ func (g *GitHub) Authorize(ctx context.Context, number int, expected, team, bot 
 		return err
 	}
 
-	current, err := g.reviewHead(ctx, path, number, expected)
+	return g.verifyReviewedHead(ctx, path, pull)
+}
+
+func (g *GitHub) verifyReviewedHead(ctx context.Context, path string, pull githubPull) error {
+	expected := pull.Head.SHA
+
+	if g.releasePR(pull) {
+		if err := g.candidateStatus(ctx, expected, os.Getenv("UCI_CANDIDATE_OWNER"), "", pull.MergedAt); err != nil {
+			return err
+		}
+	}
+
+	current, err := g.reviewHead(ctx, path, pull.Number, expected)
 	if err != nil || !pull.sameRevision(current) {
 		return errors.Join(errUnverified, err)
 	}

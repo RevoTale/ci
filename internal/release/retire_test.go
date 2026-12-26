@@ -154,6 +154,7 @@ func TestRetireInterruptedSeal(t *testing.T) {
 
 	history := append([]githubExchange{middleCommit(), firstCommit()}, retirementChecks()...)
 	client := retirementFixture(t, history...)
+
 	err := client.retirePrevious(t.Context(), store, current, later, middleHead)
 	if !errors.Is(err, context.DeadlineExceeded) || store.tags[obsoletePrefix+merge] != retiredHash {
 		t.Fatalf("expected the oldest manifest to be archived first: %v, %v", store.tags, err)
@@ -161,6 +162,7 @@ func TestRetireInterruptedSeal(t *testing.T) {
 
 	store.failAt = ""
 	client = retirementFixture(t, middleCommit())
+
 	err = client.retirePrevious(t.Context(), store, current, later, middleHead)
 	if err != nil || store.tags[obsoletePrefix+middleHead] != hash {
 		t.Fatalf("failed to resume retirement: %v, %v", store.tags, err)

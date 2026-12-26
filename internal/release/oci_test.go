@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"testing"
 
@@ -33,6 +34,49 @@ func TestRegistryIsolation(t *testing.T) {
 
 	if err := store.Archive(t.Context(), "base", "digest", "v1.0.0", "obsolete-v1"); !errors.Is(err, errOCI) {
 		t.Error("accepted release tag for cleanup")
+	}
+}
+
+func TestReleaseReader(t *testing.T) {
+	t.Parallel()
+
+	const prefix = "oci.example/team"
+
+	anonymous, err := releaseReader(prefix, "", "")
+	if err != nil || anonymous.client.Credential != nil {
+		t.Fatalf("expected anonymous access: %v", err)
+	}
+
+	if _, err = releaseReader(prefix, "reader", ""); !errors.Is(err, errCredential) {
+		t.Fatalf("accepted incomplete credentials: %v", err)
+	}
+
+	private, err := releaseReader(prefix, "reader", "fixture")
+	if err != nil || private.client.Credential == nil || private.client.Cache == anonymous.client.Cache {
+		t.Fatalf("reader credentials must be independent: %v", err)
+	}
+}
+
+func TestReleaseRequiresConsumerAccess(t *testing.T) {
+	t.Parallel()
+
+	cycle, registry := fileCycle(t)
+	hash := registry.seed(t, stageName, recordType, "", []byte("{}"))
+	path := "/v2/team/" + stageName + "/manifests/"
+	registry[path+githubTag] = registry[path+hash]
+	cycle.Public = cycle.Store
+
+	reader, err := releaseReader("oci.example/team", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reader.client.Client = &http.Client{Transport: fileRegistry{make(candidateRegistry)}}
+	cycle.Reader = reader
+
+	plan := Manifest{Images: map[string]string{stageName: hash}, Version: githubTag}
+	if err := cycle.promote(t.Context(), plan); !errors.Is(err, errOCITag) {
+		t.Fatalf("publisher can see the tag, consumer cannot: %v", err)
 	}
 }
 

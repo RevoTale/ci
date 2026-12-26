@@ -12,6 +12,7 @@ import (
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2"
+	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry"
 	"oras.land/oras-go/v2/registry/remote"
@@ -158,6 +159,91 @@ func (r *Registry) Archive(ctx context.Context, repo, hash, oldTag, obsoleteTag 
 	}
 
 	return r.untag(ctx, target.Reference, oldTag)
+}
+
+// Check immutable source references before creating a stable Git tag.
+func (r *Registry) checkSources(ctx context.Context, plan Manifest) error {
+	for repo, hash := range plan.Images {
+		if err := r.checkSource(ctx, repo, hash); err != nil {
+			return err
+		}
+	}
+
+	for name, file := range plan.Files {
+		if err := r.checkSource(ctx, fileRepo(name), file.Digest); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (r *Registry) checkSource(ctx context.Context, repo, hash string) error {
+	if !validDigest(hash) {
+		return errPlan
+	}
+
+	src, err := r.repository(repo)
+	if err != nil {
+		return err
+	}
+
+	root, err := resolveOCI(ctx, src, hash)
+	if err != nil {
+		return fmt.Errorf("resolve source %s: %w", repo, errors.Join(errOCITag, err))
+	}
+
+	return checkContent(ctx, src, root)
+}
+
+// Read small manifests and check blob availability without downloading layers.
+func checkContent(ctx context.Context, src content.ReadOnlyStorage, root ocispec.Descriptor) error {
+	seen := make(map[digest.Digest]bool)
+	queue := []ocispec.Descriptor{root}
+
+	for len(queue) > 0 {
+		item := queue[0]
+		queue = queue[1:]
+
+		if seen[item.Digest] {
+			continue
+		}
+
+		seen[item.Digest] = true
+
+		children, err := content.Successors(ctx, src, item)
+		if err != nil {
+			return fmt.Errorf("inspect %s: %w", item.Digest, err)
+		}
+
+		if len(children) == 0 {
+			if ok, err := src.Exists(ctx, item); err != nil || !ok {
+				return fmt.Errorf("missing %s: %w", item.Digest, errors.Join(errOCITag, err))
+			}
+		}
+
+		queue = append(queue, children...)
+	}
+
+	return nil
+}
+
+// Use an independent client and token cache for the consuming identity.
+func (r *Registry) verifyRelease(ctx context.Context, repo, tag, hash string) error {
+	got, err := r.Resolve(ctx, repo, tag)
+	if err != nil || got != hash {
+		return fmt.Errorf("consumer pull %s:%s: %w", repo, tag, errors.Join(errOCITag, err))
+	}
+
+	return r.VerifyImage(ctx, repo, hash)
+}
+
+func releaseReader(prefix, username, password string) (*Registry, error) {
+	if username == "" && password == "" {
+		return &Registry{prefix: prefix, client: &auth.Client{Cache: auth.NewCache()}}, nil
+	}
+
+	return NewRegistry(prefix, username, password)
 }
 
 func (r *Registry) repository(name string) (*remote.Repository, error) {

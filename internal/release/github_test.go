@@ -34,6 +34,7 @@ type githubExchange struct {
 type githubTransport struct {
 	tb          *testing.T
 	publication string
+	status      string
 	steps       []githubExchange
 }
 
@@ -96,6 +97,8 @@ func (m *githubTransport) checkBody(req *http.Request, path string) {
 	}
 
 	switch path {
+	case "/statuses/" + head:
+		m.status = string(data)
 	case cycleRelease:
 		m.publication = string(data)
 	case testTagRefs:

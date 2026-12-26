@@ -23,6 +23,8 @@ const (
 	stageStep     = "stage"
 	restoreStep   = "restore"
 	filesStep     = "files"
+	pendingStep   = "pending"
+	failureStep   = "failure"
 	sealStep      = "seal"
 	publishStep   = "publish"
 	versionStep   = "version"
@@ -48,7 +50,7 @@ func Run(ctx context.Context, args []string) error {
 	step := args[0]
 	if step == "help" {
 		log.Print("uci {plan|check|record} {lint|unit} | authorize | version | " +
-			"preflight IMAGE | stage IMAGE | restore | files | snapshot | seal | main | publish")
+			"pending | failure | preflight IMAGE | stage IMAGE | restore | files | snapshot | seal | main | publish")
 
 		return nil
 	}
@@ -79,6 +81,8 @@ func runProtected(ctx context.Context, args []string) error {
 		return versionFile()
 	case filesStep:
 		return RunFiles(ctx)
+	case pendingStep, failureStep:
+		return reportAttempt(ctx, step)
 	}
 
 	cycle, err := config(ctx)
@@ -158,11 +162,33 @@ func allowedPush(step string, base bool) bool {
 		return true
 	case mainStep:
 		return base
-	case preflightStep, stageStep, sealStep, versionStep, snapshotStep, restoreStep, filesStep:
+	case preflightStep, stageStep, sealStep, versionStep, snapshotStep, restoreStep, filesStep, pendingStep, failureStep:
 		return !base
 	default:
 		return false
 	}
+}
+
+func workflowForge() *GitHub {
+	return &GitHub{Repo: os.Getenv("CI_REPO"), Base: os.Getenv("CI_REPO_DEFAULT_BRANCH"), Token: os.Getenv("UCI_TOKEN")}
+}
+
+// Status steps need no registry credentials. A replay after merge must not
+// replace the attestation needed by a publication retry.
+func reportAttempt(ctx context.Context, state string) error {
+	cycle := Cycle{Forge: workflowForge(), Commit: os.Getenv(checkCommit)}
+
+	tree, err := checkedTree(ctx, cycle.Commit)
+	if err != nil {
+		return err
+	}
+
+	cycle.Tree = tree
+	if _, err = cycle.revision(ctx); err != nil {
+		return err
+	}
+
+	return cycle.report(ctx, state, "Candidate verification "+state)
 }
 
 func config(ctx context.Context) (Cycle, error) {
@@ -187,9 +213,7 @@ func config(ctx context.Context) (Cycle, error) {
 		return Cycle{}, err
 	}
 
-	forge := &GitHub{Repo: os.Getenv("CI_REPO"), Base: os.Getenv("CI_REPO_DEFAULT_BRANCH"), Token: os.Getenv("UCI_TOKEN")}
-
-	return Cycle{Forge: forge, Store: store, Commit: os.Getenv(checkCommit), Tree: tree,
+	return Cycle{Forge: workflowForge(), Store: store, Commit: os.Getenv(checkCommit), Tree: tree,
 		Owner: os.Getenv("UCI_CANDIDATE_OWNER"), Environment: cfg.Environment, Images: cfg.Images, Files: cfg.Files}, nil
 }
 
@@ -303,6 +327,16 @@ func (c Cycle) deliver(ctx context.Context) error {
 		}
 
 		c.Public = dest
+
+		user, password := os.Getenv("UCI_CONSUMER_USERNAME"), os.Getenv("UCI_CONSUMER_PASSWORD")
+		if password == os.Getenv("UCI_PUBLIC_PASSWORD") {
+			return errCredential
+		}
+
+		c.Reader, err = releaseReader(dest.prefix, user, password)
+		if err != nil {
+			return err
+		}
 	}
 
 	return c.Publish(ctx, os.Getenv(tagEnv))

@@ -49,7 +49,7 @@ func TestProtectedOperations(t *testing.T) {
 		}
 	}
 
-	for _, step := range []string{restoreStep, filesStep} {
+	for _, step := range []string{restoreStep, filesStep, pendingStep, failureStep} {
 		t.Setenv(checkBranch, testBase)
 		t.Setenv("CI_COMMIT_REF", "refs/heads/main")
 

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type githubBranch struct {
@@ -17,7 +18,7 @@ type githubBranch struct {
 }
 
 type githubPull struct {
-	MergedAt        *string `json:"merged_at"` //nolint:tagliatelle // GitHub REST field name.
+	MergedAt        time.Time `json:"merged_at"` //nolint:tagliatelle // GitHub REST field name.
 	Head, Base      githubBranch
 	Title, State    string
 	MergeSHA        string `json:"merge_commit_sha"` //nolint:tagliatelle // GitHub REST field name.
@@ -82,7 +83,7 @@ func (g *GitHub) Merged(ctx context.Context, sha string) (Merge, error) {
 		return Merge{}, err
 	}
 
-	return Merge{Source: source, Merged: true, SHA: sha}, nil
+	return Merge{Source: source, Merged: true, SHA: sha, MergedAt: pull.MergedAt}, nil
 }
 
 func (g *GitHub) releasePR(pull githubPull) bool {
@@ -143,7 +144,7 @@ func (g *GitHub) introducedBy(ctx context.Context, sha string, pulls []githubPul
 		return githubPull{}, err
 	}
 
-	if pull.Number != number || !pull.Merged || pull.MergeSHA != sha ||
+	if pull.Number != number || !pull.Merged || pull.MergedAt.IsZero() || pull.MergeSHA != sha ||
 		pull.Base.Ref != g.Base || pull.State != "closed" {
 		return githubPull{}, errUnverified
 	}
@@ -155,7 +156,7 @@ func mergedNumber(pulls []githubPull, sha, base string) (int, error) {
 	var number int
 
 	for _, pull := range pulls {
-		if pull.MergeSHA == sha && pull.MergedAt != nil && pull.Base.Ref == base {
+		if pull.MergeSHA == sha && !pull.MergedAt.IsZero() && pull.Base.Ref == base {
 			if number != 0 || pull.Number <= 0 {
 				return 0, errUnverified
 			}

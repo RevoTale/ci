@@ -6,6 +6,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -16,21 +17,30 @@ const (
 type candidateReport struct {
 	checkStatus
 
+	CreatedAt   time.Time `json:"created_at"` //nolint:tagliatelle // GitHub REST field name.
 	Description string
 }
 
-func (g *GitHub) candidateStatus(ctx context.Context, sha, owner, expected string) error {
+func (g *GitHub) candidateStatus(ctx context.Context, sha, owner, expected string, mergedAt time.Time) error {
+	if expected != "" && mergedAt.IsZero() {
+		return errPlan
+	}
+
 	items, err := githubList[candidateReport](ctx, g, "/commits/"+sha+"/statuses")
 	if err != nil {
 		return err
 	}
 
-	latest, err := latestCandidateReports(items)
+	latest, err := latestCandidateReports(items, mergedAt)
 	if err != nil {
 		return err
 	}
 
-	seal, workflow := latest[planStatus], latest[nativeCandidateContext]
+	return latest.verify(owner, expected)
+}
+
+func (reports candidateReports) verify(owner, expected string) error {
+	seal, workflow := reports[planStatus], reports[nativeCandidateContext]
 	if !seal.passed(owner) || !workflow.passed(os.Getenv(statusOwnerEnv)) ||
 		seal.TargetURL != workflow.TargetURL || !validDigest(seal.Description) ||
 		(expected != "" && seal.Description != expected) {
@@ -44,31 +54,46 @@ func (report candidateReport) passed(owner string) bool {
 	return owner != "" && strings.EqualFold(report.Creator.Login, owner) && report.State == successState
 }
 
+func (report candidateReport) inScope(mergedAt time.Time) bool {
+	return (strings.EqualFold(report.Context, planStatus) || strings.EqualFold(report.Context, nativeCandidateContext)) &&
+		(mergedAt.IsZero() || !report.CreatedAt.After(mergedAt))
+}
+
+type candidateReports map[string]candidateReport
+
+// Once a new attempt begins, never use a success from before it.
+func (reports candidateReports) observe(item candidateReport) {
+	key := strings.ToLower(item.Context)
+	if len(reports) < 2 && (reports[key].Context == "" || item.State != successState) {
+		reports[key] = item
+	}
+}
+
 // GitHub lists statuses newest first, but an older pipeline may finish late.
-// Keep the first report per context from the highest pipeline number only.
-func latestCandidateReports(items []candidateReport) (map[string]candidateReport, error) {
-	latest := make(map[string]candidateReport)
+// Freeze evidence at merge. Later restarts cannot approve or invalidate a release.
+func latestCandidateReports(items []candidateReport, mergedAt time.Time) (candidateReports, error) {
+	latest := make(candidateReports)
 
 	var pipeline int
 
 	for _, item := range items {
-		key := strings.ToLower(item.Context)
-		if key != planStatus && key != nativeCandidateContext {
+		if !item.inScope(mergedAt) {
 			continue
 		}
 
 		number, err := strconv.Atoi(path.Base(path.Dir(item.TargetURL)))
-		if err != nil || !trustedTarget(item.TargetURL) {
+		if err != nil || !trustedTarget(item.TargetURL) || item.CreatedAt.IsZero() {
 			return nil, errPlan
 		}
 
 		if number > pipeline {
 			clear(latest)
+
 			pipeline = number
 		}
 
-		if number == pipeline && latest[key].Context == "" {
-			latest[key] = item
+		if number == pipeline {
+			latest.observe(item)
 		}
 	}
 

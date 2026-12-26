@@ -1,10 +1,14 @@
 variables:
   - &install-uci >-
     install -m 0500 .uci/uci /tmp/uci &&
-    echo 'b1e3459939786ab0db4dbf361af7e1652e14f56a90d1d376c14ebeb538ce0ecf  /tmp/uci' | sha256sum --check -
+    echo '1cf57aa45e7c0641a5c098d3cd6808a9fdde8f266a1c6f1b03527bfc86395a25  /tmp/uci' | sha256sum --check -
 
   - &direct
     event: [pull_request, manual]
+
+  - &candidate
+    event: push
+    branch: next-release/${CI_REPO_DEFAULT_BRANCH}
 
 when:
   - event: pull_request
@@ -63,11 +67,21 @@ steps:
   - name: verify-bootstrap
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
     depends_on: [check-format-and-fixes]
-    when: [*direct]
+    when: [*direct, *candidate]
     commands:
       - task uci:bootstrap
       - *install-uci
       - /tmp/uci help
+
+  - name: candidate-pending
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    depends_on: [verify-bootstrap]
+    when: [*candidate]
+    environment:
+      UCI_TOKEN: {from_secret: uci_status_token}
+    commands:
+      - *install-uci
+      - /tmp/uci pending
 
   # Match the task environment of the protected checks without running PR-supplied UCI.
   - name: lint

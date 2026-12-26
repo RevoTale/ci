@@ -5,6 +5,7 @@ Check PRs in Woodpecker. For releases, approve a tested candidate and publish it
 [Migrate a repository](docs/migrate.md) ·
 [Dependency updates](docs/integrate-dependency-updates.md) ·
 [Release flow](docs/release.md) ·
+[Readiness checklist](docs/readiness.md) ·
 [Releases](https://github.com/RevoTale/ci/releases)
 
 ## Choose a workflow
