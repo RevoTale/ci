@@ -22,7 +22,7 @@ type candidateReport struct {
 }
 
 func (g *GitHub) candidateStatus(ctx context.Context, sha, owner, expected string, mergedAt time.Time) error {
-	if expected != "" && mergedAt.IsZero() {
+	if mergedAt.IsZero() || !validDigest(expected) {
 		return errPlan
 	}
 
@@ -42,8 +42,7 @@ func (g *GitHub) candidateStatus(ctx context.Context, sha, owner, expected strin
 func (reports candidateReports) verify(owner, expected string) error {
 	seal, workflow := reports[planStatus], reports[nativeCandidateContext]
 	if !seal.passed(owner) || !workflow.passed(os.Getenv(statusOwnerEnv)) ||
-		seal.TargetURL != workflow.TargetURL || !validDigest(seal.Description) ||
-		(expected != "" && seal.Description != expected) {
+		seal.TargetURL != workflow.TargetURL || seal.Description != expected {
 		return errPlan
 	}
 
@@ -56,7 +55,7 @@ func (report candidateReport) passed(owner string) bool {
 
 func (report candidateReport) inScope(mergedAt time.Time) bool {
 	return (strings.EqualFold(report.Context, planStatus) || strings.EqualFold(report.Context, nativeCandidateContext)) &&
-		(mergedAt.IsZero() || !report.CreatedAt.After(mergedAt))
+		!report.CreatedAt.After(mergedAt)
 }
 
 type candidateReports map[string]candidateReport

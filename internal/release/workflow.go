@@ -9,7 +9,6 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 )
 
@@ -49,7 +48,7 @@ func Run(ctx context.Context, args []string) error {
 
 	step := args[0]
 	if step == "help" {
-		log.Print("uci {plan|check|record} {lint|unit} | authorize | version | " +
+		log.Print("uci {plan|check|record} {lint|unit} | version | " +
 			"pending | failure | preflight IMAGE | stage IMAGE | restore | files | snapshot | seal | main | publish")
 
 		return nil
@@ -57,10 +56,6 @@ func Run(ctx context.Context, args []string) error {
 
 	if len(args) == twoArgs && step == "check" {
 		return RunCheck(ctx, args[1])
-	}
-
-	if step == "authorize" && len(args) == 1 {
-		return authorizePR(ctx)
 	}
 
 	return runProtected(ctx, args)
@@ -114,19 +109,6 @@ func prepareDir(path string) error {
 	}
 
 	return nil
-}
-
-// Run outside the PR workspace with the controller's read-only token.
-func authorizePR(ctx context.Context) error {
-	number, err := strconv.Atoi(os.Getenv("CI_COMMIT_PULL_REQUEST"))
-	if err != nil || os.Getenv("CI_PIPELINE_EVENT") != "pull_request" {
-		return errStep
-	}
-
-	forge := &GitHub{Repo: os.Getenv("CI_REPO"), Base: os.Getenv("CI_REPO_DEFAULT_BRANCH"),
-		Token: os.Getenv("UCI_REVIEW_TOKEN")}
-
-	return forge.Authorize(ctx, number, os.Getenv(checkCommit), os.Getenv("UCI_TEAM"), os.Getenv("UCI_REVIEW_BOT"))
 }
 
 func validArgs(args []string) bool {

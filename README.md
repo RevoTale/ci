@@ -64,6 +64,8 @@ steps:
 
 Open a pull request. In Woodpecker, look for two parallel steps, `lint` and `unit`. Open a failed step to see the output of its Task command.
 
+**Optional AI review.** Run the reviewer in a separate Woodpecker workflow or GitHub Action. Make its status required in GitHub only if it should block merging. UCI needs no reviewer or review token.
+
 If your tasks need extra tools or services, choose a [check environment](docs/check-environments.md).
 Add [optional steps](docs/optional-steps.md) for capabilities the project uses.
 
@@ -71,7 +73,7 @@ Add [optional steps](docs/optional-steps.md) for capabilities the project uses.
 
 ```mermaid
 flowchart TD
-    A["PR checks + approval"] --> B["Isolated native build"]
+    A["Allow the PR run in Woodpecker"] --> B["Validate, then build on the isolated host"]
     B --> C["Merge to main"]
     C --> D["Update one release PR"]
     D --> E["Test natively, stage ARM64 + AMD64"]

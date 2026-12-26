@@ -5,10 +5,10 @@
 | When | Who | What to do |
 | --- | --- | --- |
 | Once per repository | Operator | Complete [operator setup](#operator-setup) and [check readiness](readiness.md) before enabling release writes. |
-| Ordinary PR | Reviewer | Review the current commit. Require checks and approval for the isolated Docker build. |
+| Ordinary PR | Maintainer | Check the exact revision before admitting the run in Woodpecker. Wait for validation, both image jobs and any checks required by GitHub. |
 | After merge | UCI | Update the single release PR with all changes since the last version. |
 | New release PR revision | Operator | For this repository, [authorize that candidate](#approve-the-candidate-builder) for smoke. |
-| Ready to ship | Maintainer | Check the version and both [candidate statuses](#candidate-approval). Mark the draft ready, get approval for the current head and merge. A bot-authored PR needs a human team reviewer. |
+| Ready to ship | Maintainer | Check the version and both [candidate statuses](#candidate-approval) for the current head. Mark the draft ready and merge when GitHub allows it. |
 | After merge | UCI | Tag that merge SHA, copy approved artifacts, verify and publish the GitHub release. |
 | Interrupted | Maintainer | [Restart the original event](#retry). Do not move the tag. |
 
@@ -57,7 +57,7 @@ On the current release PR head, open both checks. They must link to the same suc
 
 Validation sets `uci/candidate` to pending before artifact work. The candidate workflow reports failure or seals the manifest. An earlier failure or cancellation can leave UCI pending. Always check Woodpecker too.
 
-Before merge, `uci authorize` checks the latest reported attempt. After merge, UCI uses [GitHub statuses](https://docs.github.com/en/rest/commits/statuses) as of `merged_at`. A later restart cannot approve a missing result or invalidate an approved release. If Woodpecker cannot post to GitHub, hold the merge until the [live run and GitHub agree](readiness.md#before-merging-a-release-pr).
+Before merge, compare the [live run with GitHub](readiness.md#before-merging-a-release-pr). After merge, UCI checks the [GitHub statuses](https://docs.github.com/en/rest/commits/statuses) as of `merged_at`. A later restart cannot approve a missing result or invalidate an approved release.
 
 ### Candidate retries
 
@@ -96,8 +96,10 @@ This extra approval applies when shipping the privileged Buildx plugin itself. A
 Complete these steps **before enabling release writes**. The repository cannot grant or restrict server permissions. Use [the readiness checklist](readiness.md) to verify them.
 
 - Use Woodpecker 3.21 with a separate builder host. Keep host volumes and repository-wide privilege disabled. Restrict privileged plugin execution independently of PR YAML. Allow only the exact pinned wrapper from [image.yaml](../.woodpecker/image.yaml) and the approved private candidate reference. Give the agent pull-only access to those private images. Never give pull credentials to PR commands.
-- Block untrusted execution until approval. A trusted controller outside the PR checkout runs `uci authorize` with the PR event, repo, default branch, PR number and head SHA. Set `UCI_TEAM` to the GitHub team slug, `UCI_REVIEW_BOT` to the bot login and `UCI_REVIEW_TOKEN` to a read-only token for members, repository contents, PRs and commit statuses. Recheck before build and merge. Require successful validation. A team approval for the current SHA can override a bot objection. AI approval alone requires verifiable internal pushes, signed team commits and an up-to-date base. Unknown origin requires human approval. The command checks existing reviews. The operator supplies the review provider and enforcement.
-- Require PRs into main and current-base checks. Reserve `next-release/main` for the bot in this repository. Reject forks using that name. Only the publisher can create stable tags. Deny moving or deleting them. Use one trusted merge gate to select ordinary PR checks or the [two release statuses](#candidate-approval). Set `UCI_CANDIDATE_OWNER` to the GitHub login posting `uci/candidate` and `UCI_WOODPECKER_OWNER` to the login posting Woodpecker statuses. Supply both non-secret logins to the external `uci authorize` and to the `uci main` and `uci publish` steps. Keep the default Woodpecker status format. Only `UCI_STATUS_OWNER` opts into PR reuse. Do not merge a legacy release PR until the new candidate succeeds.
+- In Woodpecker, hold untrusted runs for a trusted team member to check the exact SHA and workflow. Repeat for new commits. Approval admits the whole pipeline. Let validation pass before Docker runs.
+- In GitHub, require PRs into main and checks against the current base. Reserve `next-release/main` for the release writer in this repository. Reject forks using that name. Only the publisher can create stable tags. Deny moving or deleting them.
+- **Optional review.** Configure a separate reviewer workflow in the repository. GitHub can require its status. The reviewer owns any override and must report success before a required check clears. A successful review grants no builder privileges.
+- Set `UCI_CANDIDATE_OWNER` to the GitHub login posting `uci/candidate` and `UCI_WOODPECKER_OWNER` to the login posting Woodpecker statuses. Supply both non-secret logins to `uci main` and `uci publish`. Keep the default Woodpecker status format. Only `UCI_STATUS_OWNER` opts into PR reuse. Wait for the new candidate before merging a legacy release PR.
 - Set the non-secret `UCI_REGISTRY` at [workflow evaluation](https://woodpecker-ci.org/docs/usage/environment), e.g. `registry.example/team` without a scheme or trailing slash. Each project appends its own path. Here the steps pass `registry.example/team/revotale/ci` as `UCI_STORE`. `UCI_PUBLIC` is the destination prefix, here `ghcr.io/revotale/ci`. Both require credentials. Enforce immutable candidate and release tags, a single authorized writer and TLS. No registry implementation is required by name.
 - Protect [secrets](https://woodpecker-ci.org/docs/usage/security-boundaries) by event **and** trusted ref and configuration. Event-only restrictions allow other pushes to request the same secrets in their own YAML. Restrict pushers or enforce this at the server. Never approve arbitrary workflows with these credentials.
 

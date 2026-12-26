@@ -48,7 +48,7 @@ func prepareFileAttempt(t *testing.T, cycle Cycle) {
 	cycle.Forge = githubFixture(t,
 		githubGet("/pulls", "["+githubPullJSON+`,"state":"open"}]`),
 		prepareHead(testBase, later),
-		githubGet("/compare/"+later+"..."+head, reviewCompare),
+		githubGet("/compare/"+later+"..."+head, `{"status":"ahead","merge_base_commit":{"sha":"`+later+`"}}`),
 		cycleCommit(head),
 	)
 

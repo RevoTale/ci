@@ -91,10 +91,6 @@ func (g *GitHub) send(req *http.Request, out any) error {
 		return errInput
 	}
 
-	return g.sendAuthenticated(req, out)
-}
-
-func (g *GitHub) sendAuthenticated(req *http.Request, out any) error {
 	if req.URL.Scheme != "https" || (req.URL.Host != "api.github.com" && req.URL.Host != "uploads.github.com") {
 		return errInput
 	}

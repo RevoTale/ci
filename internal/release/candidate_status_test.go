@@ -35,6 +35,20 @@ func verifyCandidateReports(t *testing.T, expected string, reports ...string) er
 	return client.candidateStatus(t.Context(), head, statusPublisher, expected, mergeTime())
 }
 
+func TestCandidateRequiresMergeTimeAndDigest(t *testing.T) {
+	t.Parallel()
+
+	client := githubFixture(t)
+	if err := client.candidateStatus(t.Context(), head, statusPublisher, "", mergeTime()); !errors.Is(err, errPlan) {
+		t.Fatalf("accepted a missing manifest digest: %v", err)
+	}
+
+	err := client.candidateStatus(t.Context(), head, statusPublisher, statusDigest, time.Time{})
+	if !errors.Is(err, errPlan) {
+		t.Fatalf("accepted a missing merge time: %v", err)
+	}
+}
+
 func TestCandidateEvidenceAtMerge(t *testing.T) {
 	t.Setenv(statusOwnerEnv, checkBot)
 	prepareCheckWorkspace(t)
@@ -88,10 +102,8 @@ func TestCandidateStatusAfterRestart(t *testing.T) {
 	start := candidateReportJSON(planStatus, statusPublisher, statusPipeline+"/2", reportPending)
 	older := candidateReportJSON(nativeCandidateContext, checkBot, checkURL, "error")
 
-	for _, expected := range []string{"", statusDigest} {
-		if err := verifyCandidateReports(t, expected, older, workflow, seal, start); err != nil {
-			t.Fatalf("rejected successful retry: %v", err)
-		}
+	if err := verifyCandidateReports(t, statusDigest, older, workflow, seal, start); err != nil {
+		t.Fatalf("rejected successful retry: %v", err)
 	}
 
 	other := "sha256:" + strings.Replace(githubHash, "b", "c", 1)
@@ -101,7 +113,7 @@ func TestCandidateStatusAfterRestart(t *testing.T) {
 
 	t.Setenv(statusOwnerEnv, "")
 
-	if err := verifyCandidateReports(t, "", workflow, seal); !errors.Is(err, errPlan) {
+	if err := verifyCandidateReports(t, statusDigest, workflow, seal); !errors.Is(err, errPlan) {
 		t.Fatalf("accepted a workflow without a trusted owner: %v", err)
 	}
 }
@@ -125,7 +137,7 @@ func TestCandidateStatusDoesNotFallBack(t *testing.T) {
 		{candidateReportJSON(nativeCandidateContext, checkBot, checkURL, "failure"), previous, sealed},
 		{candidateReportJSON(planStatus, statusPublisher, checkURL, reportPending), previous, sealed},
 	} {
-		if err := verifyCandidateReports(t, "", reports...); !errors.Is(err, errPlan) {
+		if err := verifyCandidateReports(t, statusDigest, reports...); !errors.Is(err, errPlan) {
 			t.Errorf("accepted stale status %v: %v", reports, err)
 		}
 	}
@@ -148,7 +160,7 @@ func TestCandidateStatusRequiresMatchingEvidence(t *testing.T) {
 		{workflow, strings.Replace(seal, statusWorkflow, statusPipeline+"/2", 1)},
 		{strings.Replace(workflow, statusWorkflow, foreign, 1), strings.Replace(seal, statusWorkflow, foreign, 1)},
 	} {
-		if err := verifyCandidateReports(t, "", reports...); !errors.Is(err, errPlan) {
+		if err := verifyCandidateReports(t, statusDigest, reports...); !errors.Is(err, errPlan) {
 			t.Errorf("accepted inconsistent status %v: %v", reports, err)
 		}
 	}

@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+const pullOpen = "open"
+
 type githubBranch struct {
 	SHA, Ref string
 	Repo     struct {
@@ -18,14 +20,13 @@ type githubBranch struct {
 }
 
 type githubPull struct {
-	MergedAt        time.Time `json:"merged_at"` //nolint:tagliatelle // GitHub REST field name.
-	Head, Base      githubBranch
-	Title, State    string
-	MergeSHA        string `json:"merge_commit_sha"` //nolint:tagliatelle // GitHub REST field name.
-	Labels          []struct{ Name string }
-	User            reviewer
-	Number, Commits int
-	Merged          bool
+	MergedAt     time.Time `json:"merged_at"` //nolint:tagliatelle // GitHub REST field name.
+	Head, Base   githubBranch
+	Title, State string
+	MergeSHA     string `json:"merge_commit_sha"` //nolint:tagliatelle // GitHub REST field name.
+	Labels       []struct{ Name string }
+	Number       int
+	Merged       bool
 }
 
 func (g *GitHub) releaseBranch() string {
