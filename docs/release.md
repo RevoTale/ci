@@ -29,7 +29,7 @@
 | PR label | Next version from `v0.1.9` |
 | --- | --- |
 | `breaking` | `v1.0.0` |
-| `feature`, `enhancement` or `refactor` | `v0.2.0` |
+| `feature`, `feature 🚀️`, `enhancement`, `refactor`, `enhancement 👆️` | `v0.2.0` |
 | Any other label or none | `v0.1.10` |
 
 UCI writes the version to `CHANGELOG.md`. A new release PR starts as a draft. An existing PR keeps its draft state.
