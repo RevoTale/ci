@@ -11,7 +11,7 @@ Check PRs in Woodpecker. For releases, approve a tested candidate and publish it
 
 1. Start with `task lint` and `task test:unit`. **Both are required.**
 2. Pick one row below. Keep the workflow in your repository.
-3. Open a PR. Add [release publication](docs/release.md#operator-setup) only if you ship an artifact.
+3. Open a PR. Verify `lint` and `unit` in Woodpecker. For standalone checks, require the workflow status in GitHub.
 
 | What you ship | Start here | Required for that output |
 | --- | --- | --- |
@@ -21,6 +21,9 @@ Check PRs in Woodpecker. For releases, approve a tested candidate and publish it
 | Both | [Shared validation](docs/optional-steps.md#keep-checks-in-one-place) | Run both artifact paths after one set of checks |
 
 **Optional** — service tests, additional test platforms, persistent cache and Updatecli. Keep existing project checks. Image releases also require a consumer smoke test before merging the release PR.
+
+The examples above run lint and unit on PRs, manual runs and default-branch pushes.
+Only PRs and manual runs build and test artifacts. The examples never publish.
 
 ### Required Docker settings
 
@@ -63,23 +66,23 @@ Open a pull request. In Woodpecker, look for two parallel steps, `lint` and `uni
 If your tasks need extra tools or services, choose a [check environment](docs/check-environments.md).
 Add [optional steps](docs/optional-steps.md) for capabilities the project uses.
 
-## How the Docker workflow runs
+## Optional Docker releases with UCI
 
 ```mermaid
 flowchart TD
     A["PR checks + approval"] --> B["Isolated native build"]
     B --> C["Merge to main"]
     C --> D["Update one release PR"]
-    D --> E["Test and stage ARM64 + AMD64"]
+    D --> E["Test natively, stage ARM64 + AMD64"]
     E --> F["Consumer smoke and manifest digest"]
     F --> G["Merge release PR"]
     G --> H["Tag the GitHub merge SHA"]
     H --> I["Copy by digest, verify, publish GitHub Release"]
 ```
 
-The examples run checks without publishing. To adopt promotion, follow
-[the release guide](docs/release.md). Version 0.1.8 has no `uci` command.
-Keep the existing pins until a release containing the controller passes smoke.
+The pinned v0.1.8 base has no `uci` command. Keep your current publisher until
+a release containing UCI passes smoke and you complete [operator setup](docs/release.md#operator-setup).
+Then follow [consumer setup](docs/release.md#consumer-setup).
 
 [Real Dockerfile](images/go-task/Dockerfile) ·
 [Why tests live in Dockerfile targets](ARTIFACT_TESTING.md) ·

@@ -7,6 +7,8 @@ variables:
 
 when:
   - *pr-and-manual
+  - event: push
+    branch: ${CI_REPO_DEFAULT_BRANCH}
 
 steps:
   - name: lint
@@ -23,10 +25,12 @@ steps:
   - name: build
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
     depends_on: [lint, unit]
+    when: [*pr-and-manual]
     commands: [task build]
 
   # Check the built files without rebuilding them.
   - name: artifact
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
     depends_on: [build]
+    when: [*pr-and-manual]
     commands: [task test:artifact]

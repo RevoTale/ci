@@ -10,6 +10,20 @@ Start with the target repository URL. Prepare a migration PR in that repository.
 | Existing job and trigger | Woodpecker step, command and trigger | Verification |
 | --- | --- | --- |
 | Unit tests on PRs | `unit` runs `task test:unit` on PRs | Link both runs for the same commit |
+| Default-branch push | `lint` and `unit` only in the standalone examples | Confirm neither artifact path runs |
+
+## Before adopting UCI
+
+Check compatibility before replacing your publisher. UCI requires GitHub,
+stable `vX.Y.Z` tags and both Linux ARM64 and AMD64 for image releases.
+Changing the YAML tag filter alone cannot change the accepted version format.
+
+For an existing release, `CHANGELOG.md` must start with `# Changelog` and its
+first level-two heading must link the version, e.g. `## [1.2.3](url)`.
+The matching lightweight tag `v1.2.3` must be on the default branch's first-parent history.
+With no `v` tags, UCI can create the changelog for the first release.
+
+## Switch over
 
 **Before switching**, list settings outside Git that still need action: Woodpecker activation, required status checks, untrusted PR approval, scheduled jobs and secret names with allowed events. Keep publish credentials out of PR checks. For promotion, configure [candidate storage and branch protection](release.md#operator-setup). Switch required checks after the replacement passes. Hand each artifact or deployment to one publisher before retiring its old workflow.
 

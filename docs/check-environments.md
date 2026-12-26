@@ -23,7 +23,7 @@ Each target invokes a Task command. Independent targets must not inherit
 from one another, otherwise checks can run twice.
 
 The [workflow](../examples/checks-dockerfile.yaml) builds independent targets from the [example Dockerfile](../examples/Dockerfile.checks) for lint and unit tests. It assumes the tasks need only Go
-and Task; add the project's tools to the tools stage.
+and Task. Add any other tools to the `source` stage.
 
 A database inside a build needs explicit setup and cleanup. Do not assume
 a Woodpecker service hostname is reachable from a Buildx RUN instruction.
@@ -48,10 +48,13 @@ with references to those steps. Add this at workflow level:
 
     depends_on: [validate]
 
-Use compatible event filters in both workflows.
+Keep PR and manual triggers in both workflows. Keep default-branch pushes
+in validation only. Remove tag triggers from the checks examples for UCI.
 
-Keep artifact build, artifact testing and publication together.
-Validation does not produce files consumed by another workflow.
+For [UCI promotion](release.md#consumer-setup), use protected lint and unit
+checks on pushes to the default and release branches. Exclude the bot's release
+PR from ordinary PR jobs. Build, test and seal files in one candidate workspace.
+On the release tag, publish the sealed artifacts without rebuilding them.
 
 Do not also invoke `task ci` if it repeats the checks already declared here.
 
