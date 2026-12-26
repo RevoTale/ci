@@ -79,6 +79,27 @@ func TestRetryReusesOnlyTheSuccessfulCheck(t *testing.T) {
 	}
 }
 
+func TestMainRetryUsesProtectedRecordWithoutGitHub(t *testing.T) {
+	prepareCheckWorkspace(t)
+
+	client := githubFixture(t) // Any GitHub request fails the test.
+	store := make(passedChecks)
+
+	if err := client.RecordCheck(t.Context(), store, merge, githubTree, checkEnv, checkLint); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("CI_PIPELINE_RERUNS", "1")
+
+	if err := client.PlanCheck(t.Context(), store, merge, githubTree, checkEnv, checkLint); err != nil {
+		t.Fatal(err)
+	}
+
+	if !skipCheck(checkLint) || skipCheck(checkUnit) {
+		t.Fatal("expected reuse of lint only")
+	}
+}
+
 func TestCannotCertifyUnknownOrUntrustedChecks(t *testing.T) {
 	prepareCheckWorkspace(t)
 
@@ -167,7 +188,7 @@ func TestPlanVerifiedMerge(t *testing.T) {
 			checkURL+`","state":"success","context":"`+checkContext+`"}]`),
 	)
 
-	if err := client.PlanCheck(t.Context(), nil, merge, githubTree, checkEnv, checkUnit); err != nil {
+	if err := client.PlanCheck(t.Context(), passedChecks{}, merge, githubTree, checkEnv, checkUnit); err != nil {
 		t.Fatal(err)
 	}
 
@@ -187,7 +208,8 @@ func TestPlanVerifiedMerge(t *testing.T) {
 }
 
 func TestIgnoreDifferentPRTree(t *testing.T) {
-	t.Parallel()
+	t.Setenv(checkBranch, testBase)
+	t.Setenv(checkOwner, checkBot)
 
 	pull := strings.Replace(githubClosed, "next-release/main", "feature", 1)
 	client := githubFixture(t,

@@ -89,7 +89,7 @@ func TestRecoverReleaseDraft(t *testing.T) {
 
 	const branch = "next-release/main"
 
-	plan := proposal{branch: branch, tag: "v0.1.10", section: "release notes"}
+	plan := proposal{tag: "v0.1.10", section: "release notes"}
 
 	client := githubFixture(t,
 		githubGet("/pulls", "[]"),
@@ -133,12 +133,17 @@ func TestPrepareRetryKeepsMatchingCommit(t *testing.T) {
 	if err := client.Prepare(t.Context(), later); err != nil {
 		t.Fatal(err)
 	}
+
+	mock, ok := client.transport.(*githubTransport)
+	if !ok || strings.Join(mock.pullStates, ",") != "closed,open" {
+		t.Fatal("retry must exclude closed releases before updating the open PR")
+	}
 }
 
 func TestClosedReleaseCannotPassItsStatusToAnotherPR(t *testing.T) {
 	t.Parallel()
 
-	plan := proposal{base: later, branch: "next-release/main", tag: githubTag}
+	plan := proposal{base: later, tag: githubTag}
 	closed := githubPullJSON + `,"state":"closed","merged":false}`
 	client := githubFixture(t,
 		githubGet("/compare/"+later+"..."+head, `{"status":"ahead","files":[{"filename":"CHANGELOG.md"}]}`),

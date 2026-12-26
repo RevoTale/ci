@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"time"
 )
 
@@ -76,8 +75,6 @@ func (m Merge) matches(approved Source, push string) bool {
 }
 
 func (m Merge) valid() bool {
-	sha := regexp.MustCompile(`^[0-9a-f]{40}$`)
-
 	return m.Source.Number > 0 && m.Source.Repo != "" && m.Source.Base != "" &&
-		sha.MatchString(m.Source.HeadSHA) && sha.MatchString(m.Source.Tree) && sha.MatchString(m.SHA)
+		commitSHA(m.Source.HeadSHA) && commitSHA(m.Source.Tree) && commitSHA(m.SHA)
 }

@@ -77,9 +77,7 @@ func (g *GitHub) PlanCheck(ctx context.Context, registry checkStore, sha, tree, 
 		return err
 	}
 
-	trusted := os.Getenv(checkBranch) == g.Base && os.Getenv(checkOwner) != "" && g.checkedPR(ctx, sha, tree)
-
-	if trusted || record.cached(ctx, registry) {
+	if record.cached(ctx, registry) || g.checkedPR(ctx, sha, tree) {
 		if err := os.WriteFile(markerPath(record.name), checkMarker(record.name), assetMode); err != nil {
 			return fmt.Errorf("write check plan: %w", err)
 		}
@@ -136,12 +134,11 @@ func (g *GitHub) RecordCheck(ctx context.Context, registry checkStore, sha, tree
 }
 
 func (g *GitHub) checkedPR(ctx context.Context, sha, tree string) bool {
-	pulls, err := githubList[githubPull](ctx, g, "/commits/"+sha+"/pulls")
-	if err != nil {
+	if os.Getenv(checkBranch) != g.Base || os.Getenv(checkOwner) == "" {
 		return false
 	}
 
-	pull, err := g.introducedBy(ctx, sha, pulls)
+	pull, err := g.introducedBy(ctx, sha)
 	if err != nil || !g.ordinaryPR(pull) {
 		return false
 	}
@@ -157,7 +154,7 @@ func (g *GitHub) checkedPR(ctx context.Context, sha, tree string) bool {
 }
 
 func (g *GitHub) ordinaryPR(pull githubPull) bool {
-	return pull.Head.Ref != "" && pull.Head.Ref != "next-release/"+g.Base && commitSHA(pull.Head.SHA) &&
+	return pull.Head.Ref != "" && pull.Head.Ref != g.releaseBranch() && commitSHA(pull.Head.SHA) &&
 		strings.EqualFold(pull.Head.Repo.FullName, g.Repo) && strings.EqualFold(pull.Base.Repo.FullName, g.Repo)
 }
 

@@ -29,6 +29,7 @@ linters:
             - codeberg.org/woodpecker-plugins/plugin-docker-buildx/plugin
             - github.com/joho/godotenv
             - github.com/urfave/cli/v3
+            - golang.org/x/mod/semver
     errcheck:
       check-type-assertions: true
       check-blank: true

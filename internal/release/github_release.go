@@ -2,8 +2,6 @@ package release
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +13,8 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
+
+	"golang.org/x/mod/semver"
 )
 
 var errAsset = errors.New("release asset does not match the approved manifest")
@@ -132,26 +131,9 @@ func (g *GitHub) findOrDraft(ctx context.Context, tag, sha, notes string) (githu
 	return release, nil
 }
 
-// Stable tags have three decimal components with no leading zeroes.
-// Compare lengths before digits so a late v1.0.9 cannot displace v1.0.10.
 func (r githubRelease) hasNewerStable(other githubRelease) bool {
-	if other.Draft || other.Prerelease || !ValidTag(other.Tag) || !ValidTag(r.Tag) {
-		return false
-	}
-
-	current := strings.Split(r.Tag, ".")
-
-	for position, part := range strings.Split(other.Tag, ".") {
-		if len(part) != len(current[position]) {
-			return len(part) > len(current[position])
-		}
-
-		if part != current[position] {
-			return part > current[position]
-		}
-	}
-
-	return false
+	return !other.Draft && !other.Prerelease && ValidTag(other.Tag) && ValidTag(r.Tag) &&
+		semver.Compare(other.Tag, r.Tag) > 0
 }
 
 func (g *GitHub) draft(ctx context.Context, tag, sha, notes string) (githubRelease, error) {
@@ -253,25 +235,23 @@ func (g *GitHub) uploadAsset(ctx context.Context, release githubRelease, path, h
 }
 
 func (g *GitHub) transfer(ctx context.Context, file *os.File, endpoint, name, hash string) error {
-	digest := sha256.New()
-
-	size, err := io.Copy(digest, file)
+	layer, err := fileLayer(file)
 	if err != nil {
-		return fmt.Errorf("read asset: %w", err)
+		return err
 	}
 
-	if hex.EncodeToString(digest.Sum(nil)) != hash {
+	if layer.Digest.Encoded() != hash {
 		return errAsset
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uploadAPI, io.NewSectionReader(file, 0, size))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uploadAPI, io.NewSectionReader(file, 0, layer.Size))
 	if err != nil {
 		return fmt.Errorf("create asset request: %w", err)
 	}
 
 	req.URL.Path += g.Repo + endpoint
 	req.URL.RawQuery = "name=" + url.QueryEscape(name)
-	req.ContentLength = size
+	req.ContentLength = layer.Size
 	req.Header.Set("Content-Type", "application/octet-stream")
 
 	var asset githubAsset

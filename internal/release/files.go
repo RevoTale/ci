@@ -212,12 +212,9 @@ func (c Cycle) fileProof(ctx context.Context, source Source, tag string) (map[st
 	}
 
 	if hash != "" {
-		plan, lookupErr := priorManifest(ctx, c.Store, hash)
-		if lookupErr != nil || !c.matches(plan, source, tag) {
-			return nil, false, errors.Join(errPlan, lookupErr)
-		}
+		plan, lookupErr := c.verifiedPlan(ctx, hash, source, tag)
 
-		return plan.Files, true, nil
+		return plan.Files, true, lookupErr
 	}
 
 	files, err := c.unsealedProof(ctx, source, tag)

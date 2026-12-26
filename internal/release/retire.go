@@ -2,7 +2,6 @@ package release
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -103,7 +102,7 @@ func (g *GitHub) previousCandidate(
 		return g.skipUnsealed(ctx, store, old)
 	}
 
-	plan, err := priorManifest(ctx, store, hash)
+	plan, err := readPlan(ctx, store, hash)
 	if err != nil {
 		return superseded{}, "", err
 	}
@@ -129,21 +128,6 @@ func (g *GitHub) skipUnsealed(ctx context.Context, store candidateStore, old str
 
 	// This revision failed before sealing. Follow only the bot's second parent.
 	return g.previousCommit(ctx, old, superseded{})
-}
-
-func priorManifest(ctx context.Context, store candidateStore, hash string) (Manifest, error) {
-	raw, err := store.Get(ctx, planRepo, hash)
-	if err != nil {
-		return Manifest{}, fmt.Errorf("read prior release manifest: %w", err)
-	}
-
-	var plan Manifest
-
-	if err = json.Unmarshal(raw, &plan); err != nil {
-		return Manifest{}, fmt.Errorf("decode prior release manifest: %w", err)
-	}
-
-	return plan, nil
 }
 
 func (g *GitHub) previousCommit(ctx context.Context, old string, item superseded) (superseded, string, error) {

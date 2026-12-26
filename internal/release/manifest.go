@@ -110,16 +110,7 @@ func (c Cycle) Load(ctx context.Context, pull Merge, tag string) (Manifest, erro
 		return plan, err
 	}
 
-	raw, err := c.Store.Get(ctx, planRepo, hash)
-	if err != nil {
-		return plan, err
-	}
-
-	if err = json.Unmarshal(raw, &plan); err != nil || !c.matches(plan, pull.Source, tag) {
-		return Manifest{}, errors.Join(errPlan, err)
-	}
-
-	return plan, nil
+	return c.verifiedPlan(ctx, hash, pull.Source, tag)
 }
 
 // Main handles a protected default-branch push. A release cannot fall back to
@@ -195,6 +186,30 @@ func (c Cycle) Publish(ctx context.Context, tag string) error {
 	}
 
 	return c.Forge.Finish(ctx, tag, c.Commit, notes, files)
+}
+
+func (c Cycle) verifiedPlan(ctx context.Context, hash string, source Source, tag string) (Manifest, error) {
+	plan, err := readPlan(ctx, c.Store, hash)
+	if err != nil || !c.matches(plan, source, tag) {
+		return Manifest{}, errors.Join(errPlan, err)
+	}
+
+	return plan, nil
+}
+
+func readPlan(ctx context.Context, store candidateStore, hash string) (Manifest, error) {
+	var plan Manifest
+
+	raw, err := store.Get(ctx, planRepo, hash)
+	if err != nil {
+		return plan, fmt.Errorf("read release manifest: %w", err)
+	}
+
+	if err = json.Unmarshal(raw, &plan); err != nil {
+		return Manifest{}, fmt.Errorf("decode release manifest: %w", err)
+	}
+
+	return plan, nil
 }
 
 func (c Cycle) save(ctx context.Context, plan Manifest) (string, error) {

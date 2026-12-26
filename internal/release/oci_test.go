@@ -37,6 +37,47 @@ func TestRegistryIsolation(t *testing.T) {
 	}
 }
 
+type retiringRegistry struct{ fileRegistry }
+
+func (store retiringRegistry) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodDelete && req.URL.Path == "/v2/team/"+planRepo+"/manifests/"+candidatePrefix+head {
+		delete(store.candidateRegistry, req.URL.Path)
+
+		return &http.Response{StatusCode: http.StatusAccepted, Request: req, Body: http.NoBody}, nil
+	}
+
+	return store.fileRegistry.RoundTrip(req)
+}
+
+func TestArchiveAfterInterruptedUntag(t *testing.T) {
+	t.Parallel()
+
+	const (
+		prefix = "/v2/team/" + planRepo + "/manifests/"
+		old    = candidatePrefix + head
+		next   = obsoletePrefix + head
+	)
+
+	cycle, registry := fileCycle(t)
+	cycle.Store.client.Client = &http.Client{Transport: retiringRegistry{fileRegistry{registry}}}
+	hash := registry.seed(t, planRepo, recordType, "", []byte("{}"))
+	registry[prefix+next] = registry[prefix+hash]
+
+	if err := cycle.Store.Archive(t.Context(), planRepo, retiredHash, old, next); !errors.Is(err, errOCITag) {
+		t.Fatalf("unexpected digest must block tag removal: %v", err)
+	}
+
+	for range 2 {
+		if err := cycle.Store.Archive(t.Context(), planRepo, hash, old, next); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, found := registry[prefix+old]; found || registry[prefix+hash].data == nil || registry[prefix+next].data == nil {
+		t.Fatal("only the candidate tag should be gone")
+	}
+}
+
 func TestReleaseReader(t *testing.T) {
 	t.Parallel()
 

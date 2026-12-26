@@ -140,21 +140,21 @@ func (r *Registry) Archive(ctx context.Context, repo, hash, oldTag, obsoleteTag 
 		return errOCI
 	}
 
-	current, err := r.Resolve(ctx, repo, oldTag)
-	if err != nil || current == "" {
+	target, err := r.repository(repo)
+	if err != nil {
 		return err
 	}
 
-	if current != hash {
+	current, err := resolveOCI(ctx, target, oldTag)
+	if err != nil || current.Digest == "" {
+		return err
+	}
+
+	if current.Digest.String() != hash {
 		return errOCITag
 	}
 
-	if err = r.Promote(ctx, r, repo, hash, obsoleteTag); err != nil {
-		return err
-	}
-
-	target, err := r.repository(repo)
-	if err != nil {
+	if err = copyOCI(ctx, target, target, hash, obsoleteTag); err != nil {
 		return err
 	}
 

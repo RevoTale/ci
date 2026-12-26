@@ -17,7 +17,7 @@ matrix:
 variables:
   - &install-uci >-
     install -m 0500 .uci/uci /tmp/uci &&
-    echo '1cf57aa45e7c0641a5c098d3cd6808a9fdde8f266a1c6f1b03527bfc86395a25  /tmp/uci' | sha256sum --check -
+    echo 'b0a233e55f9bb84bd3f3cb81d7bd72438b2b1f3766137e88fbe68dbda1a706d5  /tmp/uci' | sha256sum --check -
 
   - &pr
     event: pull_request
@@ -33,6 +33,7 @@ variables:
   - &build-settings
     context: ${BUILD_CONTEXT}
     dockerfile: ${DOCKERFILE}
+    dry_run: true
     title: ${CI_REPO_NAME}
     description: ${IMAGE_DESCRIPTION}
     authors: Liakhovskyi Vladyslav
@@ -71,7 +72,6 @@ steps:
       <<: *build-settings
       uci_image: ${IMAGE_NAME}
       target: artifact-test
-      dry_run: true
       cache_to: type=local,dest=.build-cache,mode=max
 
   - name: build-image
@@ -80,7 +80,6 @@ steps:
     settings:
       <<: *build-settings
       target: release
-      dry_run: true
       cache_from: 'type=local\,src=.build-cache'
 
   - name: candidate-image
@@ -92,7 +91,6 @@ steps:
       uci_image: ${IMAGE_NAME}
       env_file: .uci/version.env
       platforms: linux/arm64,linux/amd64
-      dry_run: true
       cache_from: 'type=local\,src=.build-cache'
       output: type=oci,tar=false,dest=.uci/layout
 

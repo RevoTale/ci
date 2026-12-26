@@ -35,6 +35,7 @@ type githubTransport struct {
 	tb          *testing.T
 	publication string
 	status      string
+	pullStates  []string
 	steps       []githubExchange
 }
 
@@ -66,6 +67,7 @@ func (m *githubTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	step := m.steps[0]
 	m.steps = m.steps[1:]
+	m.checkPullQuery(req, path)
 	m.checkBody(req, path)
 
 	code := http.StatusOK
@@ -78,6 +80,21 @@ func (m *githubTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(step.response))}, nil
+}
+
+func (m *githubTransport) checkPullQuery(req *http.Request, path string) {
+	m.tb.Helper()
+
+	if path != "/pulls" || req.Method != http.MethodGet {
+		return
+	}
+
+	query := req.URL.Query()
+	if query.Get("head") != "RevoTale:next-release/main" || query.Get("base") != testBase {
+		m.tb.Fatalf("wrong release branches in %s", req.URL)
+	}
+
+	m.pullStates = append(m.pullStates, query.Get("state"))
 }
 
 func (m *githubTransport) checkBody(req *http.Request, path string) {
@@ -248,6 +265,20 @@ func TestConflictingAsset(t *testing.T) {
 	}
 }
 
+func TestChangedLocalAssetBlocksUpload(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), cycleFile)
+	if err := os.WriteFile(path, []byte("changed"), assetMode); err != nil {
+		t.Fatal(err)
+	}
+
+	client := githubFixture(t)
+	if err := client.uploadAsset(t.Context(), githubRelease{ID: 15}, path, githubHash); !errors.Is(err, errAsset) {
+		t.Fatalf("expected local checksum mismatch before upload, got %v", err)
+	}
+}
+
 func TestFinishRejectsMovedTag(t *testing.T) {
 	t.Parallel()
 
@@ -321,7 +352,7 @@ func TestNewerStableRelease(t *testing.T) {
 	release := githubRelease{Tag: "v10.2.30"}
 
 	for _, other := range []githubRelease{
-		{Tag: newMajor}, {Tag: "v10.12.1"}, {Tag: "v10.2.31"},
+		{Tag: newMajor}, {Tag: "v10.12.1"}, {Tag: "v10.2.31"}, {Tag: "v10.2.9999999999999999999999"},
 	} {
 		if !release.hasNewerStable(other) || other.hasNewerStable(release) {
 			t.Errorf("wrong order for %s and %s", release.Tag, other.Tag)
@@ -329,7 +360,7 @@ func TestNewerStableRelease(t *testing.T) {
 	}
 
 	for _, other := range []githubRelease{
-		release, {Tag: "v11.0.0-rc.1"}, {Tag: newMajor, Draft: true}, {Tag: newMajor, Prerelease: true},
+		release, {Tag: "v11"}, {Tag: "v11.0.0-rc.1"}, {Tag: newMajor, Draft: true}, {Tag: newMajor, Prerelease: true},
 	} {
 		if release.hasNewerStable(other) {
 			t.Errorf("unexpected newer release: %+v", other)

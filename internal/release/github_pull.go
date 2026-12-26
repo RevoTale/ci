@@ -28,17 +28,24 @@ type githubPull struct {
 	Merged          bool
 }
 
+func (g *GitHub) releaseBranch() string {
+	return "next-release/" + g.Base
+}
+
+func (g *GitHub) releasePulls(ctx context.Context, state string) ([]githubPull, error) {
+	owner, _, _ := strings.Cut(g.Repo, "/")
+	query := url.Values{"state": {state}, "base": {g.Base}, "head": {owner + ":" + g.releaseBranch()}}
+
+	return githubList[githubPull](ctx, g, "/pulls?"+query.Encode())
+}
+
 // Candidate accepts an open same-repository release PR containing the current base.
 func (g *GitHub) Candidate(ctx context.Context, sha string) (Source, error) {
 	if !commitSHA(sha) {
 		return Source{}, errInput
 	}
 
-	owner, _, _ := strings.Cut(g.Repo, "/")
-	path := "/pulls?state=open&base=" + url.QueryEscape(g.Base) +
-		"&head=" + url.QueryEscape(owner+":next-release/"+g.Base)
-
-	pulls, err := githubList[githubPull](ctx, g, path)
+	pulls, err := g.releasePulls(ctx, pullOpen)
 	if err != nil {
 		return Source{}, err
 	}
@@ -60,17 +67,12 @@ func (g *GitHub) Merged(ctx context.Context, sha string) (Merge, error) {
 		return Merge{}, errInput
 	}
 
-	pulls, err := githubList[githubPull](ctx, g, "/commits/"+sha+"/pulls")
+	pull, err := g.introducedBy(ctx, sha)
 	if err != nil {
 		return Merge{}, err
 	}
 
-	pull, err := g.introducedBy(ctx, sha, pulls)
-	if err != nil {
-		return Merge{}, err
-	}
-
-	if pull.Head.Ref != "next-release/"+g.Base {
+	if pull.Head.Ref != g.releaseBranch() {
 		return Merge{}, nil
 	}
 
@@ -87,7 +89,7 @@ func (g *GitHub) Merged(ctx context.Context, sha string) (Merge, error) {
 }
 
 func (g *GitHub) releasePR(pull githubPull) bool {
-	return pull.Number > 0 && g.Base != "" && pull.Base.Ref == g.Base && pull.Head.Ref == "next-release/"+g.Base &&
+	return pull.Number > 0 && g.Base != "" && pull.Base.Ref == g.Base && pull.Head.Ref == g.releaseBranch() &&
 		strings.EqualFold(pull.Head.Repo.FullName, g.Repo) && strings.EqualFold(pull.Base.Repo.FullName, g.Repo) &&
 		commitSHA(pull.Head.SHA)
 }
@@ -132,7 +134,12 @@ func (g *GitHub) containsBase(ctx context.Context, pull githubPull) error {
 	return nil
 }
 
-func (g *GitHub) introducedBy(ctx context.Context, sha string, pulls []githubPull) (githubPull, error) {
+func (g *GitHub) introducedBy(ctx context.Context, sha string) (githubPull, error) {
+	pulls, err := githubList[githubPull](ctx, g, "/commits/"+sha+"/pulls")
+	if err != nil {
+		return githubPull{}, err
+	}
+
 	number, err := mergedNumber(pulls, sha, g.Base)
 	if err != nil {
 		return githubPull{}, err

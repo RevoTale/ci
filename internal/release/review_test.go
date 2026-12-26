@@ -136,6 +136,7 @@ func TestReviewSupersession(t *testing.T) {
 		{[]pullReview{reject, human}, true, false},
 		{[]pullReview{reject, bot}, false, true},
 		{[]pullReview{deny, bot}, false, false},
+		{[]pullReview{deny, reject, bot}, false, false},
 		{[]pullReview{deny, human}, true, false},
 	} {
 		manual, automatic := members.approvals(sample.reviews, pull, reviewBot)

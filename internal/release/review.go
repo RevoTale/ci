@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -85,7 +86,7 @@ func (g *GitHub) validRequest(number int, expected string) bool {
 }
 
 func (g *GitHub) reservedFork(pull githubPull) bool {
-	return pull.Head.Ref == "next-release/"+g.Base && !g.releasePR(pull)
+	return pull.Head.Ref == g.releaseBranch() && !g.releasePR(pull)
 }
 
 func (pull githubPull) sameRevision(current githubPull) bool {
@@ -168,7 +169,7 @@ func (review pullReview) botDecision(votes map[int64]bool, previous bool) bool {
 	case approvedReview:
 		return true
 	case changesReview:
-		clearApprovals(votes)
+		maps.DeleteFunc(votes, func(_ int64, approved bool) bool { return approved })
 
 		return false
 	case dismissedReview:
@@ -180,14 +181,6 @@ func (review pullReview) botDecision(votes map[int64]bool, previous bool) bool {
 
 func (user reviewer) isBot(login string) bool {
 	return login != "" && user.Type == githubBot && strings.EqualFold(user.Login, login)
-}
-
-func clearApprovals(votes map[int64]bool) {
-	for id, approved := range votes {
-		if approved {
-			delete(votes, id)
-		}
-	}
 }
 
 func (review pullReview) vote(votes map[int64]bool, current bool) {

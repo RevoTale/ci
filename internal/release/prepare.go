@@ -6,12 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 )
 
 const (
-	pullState    = "state"
 	changeFile   = "CHANGELOG.md"
 	changeHeader = "# Changelog"
 	releaseTitle = "🎉 Release "
@@ -212,7 +210,7 @@ func (g *GitHub) addChange(ctx context.Context, changes *changeSet, sha, message
 }
 
 type proposal struct {
-	base, branch, tag, section, log string
+	base, tag, section, log string
 }
 
 func (g *GitHub) plan(ctx context.Context, sha string) (proposal, error) {
@@ -241,7 +239,7 @@ func (g *GitHub) plan(ctx context.Context, sha string) (proposal, error) {
 	history := strings.TrimSpace(strings.TrimPrefix(body, changeHeader))
 	log := strings.TrimSpace(changeHeader+"\n\n"+section+"\n\n"+history) + "\n"
 
-	return proposal{base: sha, branch: "next-release/" + g.Base, tag: tag, section: section, log: log}, nil
+	return proposal{base: sha, tag: tag, section: section, log: log}, nil
 }
 
 func (g *GitHub) checkTip(ctx context.Context, branch, expected string) error {
@@ -331,7 +329,7 @@ func (g *GitHub) updateBranch(ctx context.Context, plan proposal, old string) (s
 		}
 
 		if tip.Tree.SHA == tree && len(tip.Parents) > 0 && tip.Parents[0].SHA == plan.base {
-			return old, g.checkDraftHead(ctx, plan.branch, old)
+			return old, g.checkDraftHead(ctx, old)
 		}
 
 		if len(parents) > 1 && !strings.HasPrefix(tip.Message, releaseTitle) {
@@ -344,11 +342,8 @@ func (g *GitHub) updateBranch(ctx context.Context, plan proposal, old string) (s
 
 // Commit statuses survive closing a PR, but the sealed manifest belongs to its
 // original PR number. Refuse to reuse that head for a replacement PR.
-func (g *GitHub) checkDraftHead(ctx context.Context, branch, tip string) error {
-	owner, _, _ := strings.Cut(g.Repo, "/")
-	query := url.Values{pullState: {"closed"}, "base": {g.Base}, "head": {owner + ":" + branch}}
-
-	closed, err := githubList[githubPull](ctx, g, "/pulls?"+query.Encode())
+func (g *GitHub) checkDraftHead(ctx context.Context, tip string) error {
+	closed, err := g.releasePulls(ctx, "closed")
 	if err != nil {
 		return fmt.Errorf("check previous release PRs: %w", err)
 	}
@@ -381,10 +376,11 @@ func (g *GitHub) writeBranch(
 		return "", err
 	}
 
-	return g.advance(ctx, plan.branch, old, result.SHA)
+	return g.advance(ctx, old, result.SHA)
 }
 
-func (g *GitHub) advance(ctx context.Context, branch, old, target string) (string, error) {
+func (g *GitHub) advance(ctx context.Context, old, target string) (string, error) {
+	branch := g.releaseBranch()
 	method, path := http.MethodPatch, "/git/refs/heads/"+branch
 	request := map[string]any{keySHA: target, "force": false}
 
@@ -401,15 +397,12 @@ func (g *GitHub) advance(ctx context.Context, branch, old, target string) (strin
 }
 
 func (g *GitHub) openDraft(ctx context.Context, plan proposal, tip string) error {
-	owner, _, _ := strings.Cut(g.Repo, "/")
-	query := url.Values{pullState: {pullOpen}, "base": {g.Base}, "head": {owner + ":" + plan.branch}}
-
-	pulls, err := githubList[githubPull](ctx, g, "/pulls?"+query.Encode())
+	pulls, err := g.releasePulls(ctx, pullOpen)
 	if err != nil {
 		return fmt.Errorf("find release PR: %w", err)
 	}
 
-	if err := g.checkTip(ctx, plan.branch, tip); err != nil {
+	if err := g.checkTip(ctx, g.releaseBranch(), tip); err != nil {
 		return err
 	}
 
@@ -418,7 +411,7 @@ func (g *GitHub) openDraft(ctx context.Context, plan proposal, tip string) error
 
 	switch {
 	case len(pulls) == 0:
-		payload["head"], payload["base"], payload["draft"] = plan.branch, g.Base, true
+		payload["head"], payload["base"], payload["draft"] = g.releaseBranch(), g.Base, true
 	case len(pulls) == 1 && g.releasePR(pulls[0]) && pulls[0].Head.SHA == tip:
 		method, path = http.MethodPatch, fmt.Sprintf("/pulls/%d", pulls[0].Number)
 	default:
@@ -447,7 +440,7 @@ func (g *GitHub) Prepare(ctx context.Context, sha string) error {
 		return err
 	}
 
-	old, err := g.ref(ctx, "heads/"+plan.branch)
+	old, err := g.ref(ctx, "heads/"+g.releaseBranch())
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
