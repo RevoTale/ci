@@ -4,7 +4,7 @@ labels:
 variables:
   - &install-uci >-
     install -m 0500 .uci/uci /tmp/uci &&
-    echo 'a6532e88ac5311ab8294df05e505e2bba3c4bc51c5d05cbe4d3cc7f4895c3e00  /tmp/uci' | sha256sum --check -
+    echo 'be43c9e3d0b1cab16cc5e266667c5ae7a4138b846fc50b28db0e98a7497f6221  /tmp/uci' | sha256sum --check -
 
 when:
   - event: push
@@ -19,10 +19,7 @@ concurrency:
 steps:
   - name: bootstrap
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
-    commands:
-      - task uci:bootstrap
-      - *install-uci
-      - /tmp/uci version
+    commands: [task uci:bootstrap]
 
   - name: snapshot
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414

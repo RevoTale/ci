@@ -33,17 +33,19 @@ type Cycle struct {
 	Forge                            *GitHub
 	Store, Public, Reader            *Registry
 	Commit, Tree, Environment, Owner string
+	ImagePlatform                    imagePlatform
 	Images, Files                    []string
 }
 
 // Manifest is the immutable approval boundary. The release tag never selects inputs.
 type Manifest struct {
-	Images      map[string]string `json:"images"`
-	Files       map[string]File   `json:"files"`
-	Version     string            `json:"version"`
-	Environment string            `json:"environment"`
-	Source      Source            `json:"source"`
-	Checks      []string          `json:"checks"`
+	Images        map[string]string `json:"images"`
+	Files         map[string]File   `json:"files"`
+	Version       string            `json:"version"`
+	Environment   string            `json:"environment"`
+	ImagePlatform imagePlatform     `json:"imagePlatform,omitempty"`
+	Source        Source            `json:"source"`
+	Checks        []string          `json:"checks"`
 }
 
 // File identifies both the OCI artifact and the bytes served by GitHub.
@@ -76,7 +78,7 @@ func (c Cycle) Seal(ctx context.Context, tag string) (string, error) {
 	}
 
 	plan := Manifest{Source: source, Checks: c.requiredChecks(), Version: tag, Environment: c.Environment,
-		Images: make(map[string]string), Files: make(map[string]File)}
+		Images: make(map[string]string), Files: make(map[string]File), ImagePlatform: c.ImagePlatform}
 
 	if err = c.collectArtifacts(ctx, &plan); err != nil {
 		return "", err
@@ -233,9 +235,12 @@ func (c Cycle) save(ctx context.Context, plan Manifest) (string, error) {
 func (c Cycle) matches(plan Manifest, source Source, tag string) bool {
 	return plan.Source == source && source.Tree == c.Tree &&
 		slices.Equal(plan.Checks, c.requiredChecks()) && plan.Version == tag && ValidTag(tag) &&
-		c.Environment != "" && plan.Environment == c.Environment &&
-		sameNames(plan.Images, c.Images) && sameNames(plan.Files, c.Files) &&
-		len(c.Images)+len(c.Files) > 0
+		c.Environment != "" && plan.Environment == c.Environment && c.matchesArtifacts(plan)
+}
+
+func (c Cycle) matchesArtifacts(plan Manifest) bool {
+	return len(c.Images)+len(c.Files) > 0 && plan.ImagePlatform == c.ImagePlatform &&
+		sameNames(plan.Images, c.Images) && sameNames(plan.Files, c.Files)
 }
 
 func (c Cycle) requiredChecks() []string {
@@ -285,6 +290,11 @@ func (c Cycle) snapshot(ctx context.Context) error {
 		images[name] = hash
 	}
 
+	tag, _, err := releaseNotes()
+	if err != nil {
+		return err
+	}
+
 	data, err := json.Marshal(images)
 	if err != nil {
 		return fmt.Errorf("encode image snapshot: %w", err)
@@ -294,7 +304,7 @@ func (c Cycle) snapshot(ctx context.Context) error {
 		return fmt.Errorf("save image snapshot: %w", err)
 	}
 
-	return nil
+	return writeBuildEnv(tag, nil)
 }
 
 func verifiedSnapshot(images map[string]string) bool {
@@ -311,14 +321,14 @@ func verifiedSnapshot(images map[string]string) bool {
 
 func (c Cycle) collectArtifacts(ctx context.Context, plan *Manifest) error {
 	for _, image := range c.Images {
-		build := imageBuild{Name: image, Version: plan.Version, Environment: c.Environment, Source: plan.Source}
+		build := c.buildFor(image, plan.Version, plan.Source)
 
 		hash, err := build.verified(ctx, c.Store)
 		if err != nil || !validDigest(hash) {
 			return errors.Join(errPlan, err)
 		}
 
-		if err := c.Store.VerifyImage(ctx, image, hash); err != nil {
+		if err := c.Store.VerifyImage(ctx, image, hash, plan.ImagePlatform); err != nil {
 			return err
 		}
 
@@ -401,7 +411,7 @@ func (c Cycle) promote(ctx context.Context, plan Manifest) error {
 			return err
 		}
 
-		if err := c.Reader.verifyRelease(ctx, name, plan.Version, hash); err != nil {
+		if err := c.Reader.verifyRelease(ctx, name, plan.Version, hash, plan.ImagePlatform); err != nil {
 			return err
 		}
 	}

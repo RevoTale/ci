@@ -3,8 +3,9 @@ FROM --platform=$BUILDPLATFORM golang:1.27.3-trixie@sha256:af1bfc2614ebb1dbd31af
 
 WORKDIR /src
 COPY go.mod go.sum ./
-COPY cmd ./cmd
-COPY internal ./internal
+COPY cmd/buildx ./cmd/buildx
+COPY internal/buildx ./internal/buildx
+COPY internal/candidate ./internal/candidate
 
 ARG TARGETOS
 ARG TARGETARCH

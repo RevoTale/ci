@@ -13,19 +13,44 @@ import (
 	"github.com/RevoTale/ci/internal/candidate"
 )
 
+const (
+	linuxARM64 = "linux/arm64"
+	linuxAMD64 = "linux/amd64"
+)
+
+// An omitted setting preserves the two-platform release contract.
+type imagePlatform string
+
+func (p imagePlatform) targets() []string {
+	switch p {
+	case "":
+		return []string{linuxARM64, linuxAMD64}
+	case linuxARM64, linuxAMD64:
+		return []string{string(p)}
+	default:
+		return nil
+	}
+}
+
 // Include the tested tree, workflow and pinned images via Source. Changing the
 // declared runner environment or release version invalidates the result too.
 type imageBuild struct {
-	Name        string `json:"name"`
-	Version     string `json:"version"`
-	Environment string `json:"environment"`
-	Source      Source `json:"source"`
+	Name          string        `json:"name"`
+	Version       string        `json:"version"`
+	Environment   string        `json:"environment"`
+	ImagePlatform imagePlatform `json:"imagePlatform,omitempty"`
+	Source        Source        `json:"source"`
+}
+
+func (c Cycle) buildFor(image, tag string, source Source) imageBuild {
+	return imageBuild{Name: image, Version: tag, Source: source,
+		Environment: c.Environment, ImagePlatform: c.ImagePlatform}
 }
 
 type buildStore interface {
 	Resolve(ctx context.Context, repo, tag string) (string, error)
 	Get(ctx context.Context, repo, ref string) ([]byte, error)
-	VerifyImage(ctx context.Context, repo, hash string) error
+	VerifyImage(ctx context.Context, repo, hash string, platform imagePlatform) error
 	publishLayout(ctx context.Context, build imageBuild, path string) (string, error)
 }
 
@@ -44,7 +69,7 @@ func (c Cycle) imageStep(ctx context.Context, step, image string) error {
 		return err
 	}
 
-	build := imageBuild{Name: image, Version: tag, Environment: c.Environment, Source: source}
+	build := c.buildFor(image, tag, source)
 
 	if step == preflightStep {
 		return build.preflight(ctx, c.Store)
@@ -108,9 +133,13 @@ func (b imageBuild) preflight(ctx context.Context, store buildStore) error {
 	}
 
 	if hash != "" {
-		if err = store.VerifyImage(ctx, b.Name, hash); err != nil {
+		if err = store.VerifyImage(ctx, b.Name, hash, b.ImagePlatform); err != nil {
 			return fmt.Errorf("verify candidate: %w", err)
 		}
+	}
+
+	if err = writeBuildEnv(b.Version, b.ImagePlatform.targets()); err != nil {
+		return err
 	}
 
 	if err = candidate.Write(b.Name, hash); err != nil {
@@ -146,7 +175,7 @@ func (b imageBuild) stage(ctx context.Context, store buildStore) error {
 		return err
 	}
 
-	if err = store.VerifyImage(ctx, b.Name, hash); err != nil {
+	if err = store.VerifyImage(ctx, b.Name, hash, b.ImagePlatform); err != nil {
 		return fmt.Errorf("check staged image: %w", err)
 	}
 

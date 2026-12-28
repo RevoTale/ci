@@ -14,8 +14,8 @@ Start with the target repository URL. Prepare a migration PR in that repository.
 
 ## Before adopting UCI
 
-Check compatibility before replacing your publisher. UCI requires GitHub,
-stable `vX.Y.Z` tags and both Linux ARM64 and AMD64 for image releases.
+Check compatibility before replacing your publisher. UCI requires GitHub
+and stable `vX.Y.Z` tags. For images, [choose Linux AMD64, ARM64 or both](release.md#image-platforms).
 Changing the YAML tag filter alone cannot change the accepted version format.
 
 For an existing release, `CHANGELOG.md` must start with `# Changelog` and its

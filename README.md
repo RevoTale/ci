@@ -38,7 +38,7 @@ settings:
   licenses: MIT
 ```
 
-The wrapper rejects missing or blank fields. UCI checks these OCI labels again on both published platforms. [Extra labels](tests/consumer/smoke.yaml) are optional.
+The wrapper rejects missing or blank fields. UCI checks these OCI labels on every selected platform before and after publication. [Extra labels](tests/consumer/smoke.yaml) are optional.
 
 ## Minimal start
 
@@ -76,14 +76,16 @@ flowchart TD
     A["Allow the PR run in Woodpecker"] --> B["Validate, then build on the isolated host"]
     B -->|ci/ready| C["Merge to main"]
     C --> D["Update one release PR"]
-    D --> E["Test natively, stage ARM64 + AMD64"]
+    D --> E["Test natively, stage selected platforms"]
     E --> F["Consumer smoke and manifest digest"]
     F -->|ci/ready| G["Merge release PR"]
     G --> H["Tag the GitHub merge SHA"]
     H --> I["Copy by digest, verify, publish GitHub Release"]
 ```
 
-In this repository, [`ci/ready`](docs/readiness.md#required-merge-check) waits for both native images on an ordinary PR or the tested candidate on a release PR. AI review is separate.
+By default, release images support Linux ARM64 and AMD64. For a service that runs only on AMD64, [set `imagePlatform` once](docs/release.md#image-platforms) to skip the ARM64 build.
+
+In RevoTale, [two reserved workflow names](docs/readiness.md#required-merge-check) opt a repository into `ci/ready`. Here it waits for both native images on an ordinary PR or the tested candidate on a release PR. AI review is separate.
 
 The pinned v0.1.8 base has no `uci` command. Keep your current publisher until
 a release containing UCI passes smoke and you complete [operator setup](docs/release.md#operator-setup).

@@ -26,7 +26,6 @@ const (
 	failureStep   = "failure"
 	sealStep      = "seal"
 	publishStep   = "publish"
-	versionStep   = "version"
 	tagEnv        = "CI_COMMIT_TAG"
 	storeEnv      = "UCI_STORE"
 	publicEnv     = "UCI_PUBLIC"
@@ -35,9 +34,18 @@ const (
 var errStep = errors.New("operation not permitted for this event or checkout")
 
 type settings struct {
-	Environment string   `json:"environment"`
-	Images      []string `json:"images"`
-	Files       []string `json:"files"`
+	Environment   string        `json:"environment"`
+	ImagePlatform imagePlatform `json:"imagePlatform"`
+	Images        []string      `json:"images"`
+	Files         []string      `json:"files"`
+}
+
+func (s settings) validate() error {
+	if s.ImagePlatform != "" && (len(s.Images) == 0 || len(s.ImagePlatform.targets()) == 0) {
+		return fmt.Errorf("%w: imagePlatform requires images and linux/amd64 or linux/arm64", errStep)
+	}
+
+	return nil
 }
 
 // Run executes exactly one operation. Secrets are supplied only to protected steps.
@@ -48,7 +56,7 @@ func Run(ctx context.Context, args []string) error {
 
 	step := args[0]
 	if step == "help" {
-		log.Print("uci {plan|check|record} {lint|unit} | version | " +
+		log.Print("uci {plan|check|record} {lint|unit} | " +
 			"pending | failure | preflight IMAGE | stage IMAGE | restore | files | snapshot | seal | main | publish")
 
 		return nil
@@ -72,8 +80,6 @@ func runProtected(ctx context.Context, args []string) error {
 	}
 
 	switch step {
-	case versionStep:
-		return versionFile()
 	case filesStep:
 		return RunFiles(ctx)
 	case pendingStep, failureStep:
@@ -144,7 +150,7 @@ func allowedPush(step string, base bool) bool {
 		return true
 	case mainStep:
 		return base
-	case preflightStep, stageStep, sealStep, versionStep, snapshotStep, restoreStep, filesStep, pendingStep, failureStep:
+	case preflightStep, stageStep, sealStep, snapshotStep, restoreStep, filesStep, pendingStep, failureStep:
 		return !base
 	default:
 		return false
@@ -190,13 +196,18 @@ func config(ctx context.Context) (Cycle, error) {
 		return Cycle{}, fmt.Errorf("decode UCI settings: %w", err)
 	}
 
+	if err = cfg.validate(); err != nil {
+		return Cycle{}, err
+	}
+
 	store, err := registryFromEnv(storeEnv)
 	if err != nil {
 		return Cycle{}, err
 	}
 
 	return Cycle{Forge: workflowForge(), Store: store, Commit: os.Getenv(checkCommit), Tree: tree,
-		Owner: os.Getenv("UCI_CANDIDATE_OWNER"), Environment: cfg.Environment, Images: cfg.Images, Files: cfg.Files}, nil
+		Owner: os.Getenv("UCI_CANDIDATE_OWNER"), Environment: cfg.Environment,
+		Images: cfg.Images, Files: cfg.Files, ImagePlatform: cfg.ImagePlatform}, nil
 }
 
 // Read settings directly from the checked commit, never from files left behind by tests.
@@ -224,7 +235,7 @@ func gitInput(ctx context.Context, object string) ([]byte, error) {
 
 func verifyNotes(ctx context.Context, step string) error {
 	switch step {
-	case sealStep, restoreStep, preflightStep, stageStep, publishStep:
+	case sealStep, restoreStep, preflightStep, stageStep, snapshotStep, publishStep:
 		data, err := gitInput(ctx, "HEAD:CHANGELOG.md")
 		if err != nil {
 			return err
@@ -324,14 +335,20 @@ func (c Cycle) deliver(ctx context.Context) error {
 	return c.Publish(ctx, os.Getenv(tagEnv))
 }
 
-func versionFile() error {
-	tag, _, err := releaseNotes()
-	if err != nil {
-		return err
+// Only a product build sets PLUGIN_PLATFORMS. Smoke uses the native builder.
+func writeBuildEnv(tag string, targets []string) error {
+	data := "CI_COMMIT_TAG=" + tag + "\nCI_COMMIT_REF=refs/tags/" + tag + "\n"
+	if len(targets) > 0 {
+		data += "PLUGIN_PLATFORMS=" + strings.Join(targets, ",") + "\n"
 	}
 
-	data := "CI_COMMIT_TAG=" + tag + "\nCI_COMMIT_REF=refs/tags/" + tag + "\n"
-	if err = os.WriteFile(".uci/version.env", []byte(data), assetMode); err != nil {
+	file, err := os.OpenFile(".uci/version.env", os.O_CREATE|os.O_EXCL|os.O_WRONLY, assetMode)
+	if err != nil {
+		return fmt.Errorf("create candidate metadata: %w", err)
+	}
+
+	_, err = file.WriteString(data)
+	if err = errors.Join(err, file.Close()); err != nil {
 		return fmt.Errorf("write candidate metadata: %w", err)
 	}
 

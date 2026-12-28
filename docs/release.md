@@ -18,9 +18,9 @@
 
 | Event | Workflows | Result |
 | --- | --- | --- |
-| Ordinary PR or manual run | [validate](../.woodpecker/validate.yaml), [image](../.woodpecker/image.yaml), [pr-ready](../.woodpecker/pr-ready.yaml) on PRs only | Lint, unit, native artifact tests and builds. No publication credentials. |
+| Ordinary PR or manual run | [validate](../.woodpecker/validate.yaml), [image](../.woodpecker/image.yaml), [uci-pr-ready](../.woodpecker/uci-pr-ready.yaml) on PRs only | Lint, unit, native artifact tests and builds. No publication credentials. |
 | Ordinary merge to main | validate, [checks](../.woodpecker/checks.yaml), [release-pr](../.woodpecker/release-pr.yaml) | Update the cumulative release PR. Only the latest main run can refresh it. |
-| Protected push to `next-release/main` | validate, checks, image, [candidate](../.woodpecker/candidate.yaml), [release-ready](../.woodpecker/release-ready.yaml) | Stage ARM64 and AMD64 images privately, run consumer smoke and seal the manifest. |
+| Protected push to `next-release/main` | validate, checks, image, [candidate](../.woodpecker/candidate.yaml), [uci-release-ready](../.woodpecker/uci-release-ready.yaml) | Stage ARM64 and AMD64 images privately, run consumer smoke and seal the manifest. |
 | Release PR merge | validate, checks, release-pr | Verify the approved tree, statuses at merge and availability of all source content. Tag the exact GitHub `merge_commit_sha`. |
 | Stable tag `vX.Y.Z` | [release](../.woodpecker/release.yaml) | Copy each index by digest. Verify both platforms as a consumer and files by SHA-256. Publish GitHub Release last. |
 
@@ -61,7 +61,7 @@ Before merge, compare the [live run with GitHub](readiness.md#before-merging-a-r
 
 ### Candidate retries
 
-`uci preflight NAME` runs after the image's concurrency lock. A read-only step checks the open release PR, head, tree, environment, platform, version, image name and digest. The build steps receive only a decision in `.uci/build.json`. It is specific to the image and pipeline attempt. Pull requests and manual runs always build.
+`uci preflight NAME` runs after the image's concurrency lock. A read-only step checks the open release PR, head, tree, environment, build and release platforms, version, image name and digest. The wrapper reads its decision for this image and attempt from `.uci/build.json`. Pull requests and manual runs always build.
 
 - On a miss the builder tests the runtime and exports the release image. After both steps pass, `uci stage` validates the local layout and stores the success record in `uci/checks` before creating the private candidate tag. A lost response after the upload is safe to retry.
 - On a hit the pinned RevoTale wrapper checks mandatory metadata and skips the two Buildx actions. The plugin steps still start. Staging rechecks the protected record and digest. Smoke runs against the staged images.
@@ -130,11 +130,29 @@ Use a registry supporting OCI 1.1 artifacts and tag-only deletion. Zot is one op
 | Partial image copy or asset upload | Retry the tag pipeline. Matching artifacts stay untouched. Only a known empty GitHub `starter` on the matching draft can be removed and reuploaded. A late retry preserves a newer stable release as Latest. |
 | Unexpected digest, foreign status, inconsistent draft or missing manifest | Stop and investigate. Restore the approved bytes or prepare a new version. Never move a published tag. |
 
-Publication across packages is not atomic. After a retry, compare the release PR's status digest with the stored manifest, verify each public index digest and confirm the Git tag still resolves to the recorded merge. See [local checks](local-verification.md).
+Publication across packages is not atomic. After a retry, compare the release PR's status digest with the stored manifest, verify each public image digest and confirm the Git tag still resolves to the recorded merge. See [local checks](local-verification.md).
 
 ## Consumer setup
 
 Keep workflow YAML in the consumer repository. Start with [native image checks](../examples/woodpecker.yaml) or [file checks](../examples/task-workflow.yaml). Pin a verified release containing `uci` before adding promotion. Replace the bootstrap commands with the installed `uci` binary. Use the main and tag workflows above with the consumer's own destination and secrets. Keep the final workflow named `candidate.yaml`. Run `uci pending` on the protected release branch during validation and `uci failure` if the candidate workflow fails. The trusted workflow must require smoke before `uci seal` for images.
+
+### Image platforms
+
+Omit `imagePlatform` in [`.uci.json`](../.uci.json) to release **both** Linux ARM64 and AMD64. To build one platform for every image, use `linux/amd64` or `linux/arm64`. For example, an AMD64-only service can use
+
+```json
+{"environment":"pinned-toolchain-and-runner-v1","images":["app"],"imagePlatform":"linux/amd64","files":[]}
+```
+
+Use the same runner platform for `checks`, `image` and `candidate`. UCI includes the runner architecture in the results it verifies at seal time. For AMD64-only images, choose an AMD64 runner for all three jobs and update `environment`.
+
+1. In each [image job](../.woodpecker/image.yaml), run `uci preflight NAME`. It writes the version and selected platforms to `.uci/version.env`.
+2. Set `uci_image: NAME` on both Buildx steps. Run `artifact-test` natively. Only the `release` export reads `env_file: .uci/version.env`. Omit `settings.platforms` there. Run `uci stage NAME` on the exported `.uci/layout`.
+3. In a fresh [candidate job](../.woodpecker/candidate.yaml), run `uci snapshot`, use the staged images in a consumer smoke test, then run `uci seal`.
+
+UCI verifies the exact platform set and required labels before sealing and again through the consumer registry. Publication preserves the digest of the index or single manifest.
+
+### Files
 
 For a file-only project, use settings such as
 
@@ -154,7 +172,7 @@ Run these three steps in a fresh workspace on the same platform as the checks. K
 
 Use distinct filenames even after lowercasing. A missing file before sealing repeats the single build task for the set. Changed hashes or a missing sealed file stop the release. File-only projects omit Docker jobs and public registry credentials.
 
-For images, run `uci version` and `uci preflight NAME` in each image workspace. Use the pinned wrapper with `uci_image: NAME` on both the native test and the multi-platform export to `.uci/layout`. Run `uci stage NAME` there. After all images are staged, run `uci snapshot`, the project's consumer smoke and `uci seal`. For mixed releases, run `restore` and `files` in the smoke workspace before the single final `seal`.
+For mixed releases, run `restore` and `files` in the smoke workspace before the single final `seal`.
 
 ## Historical verification
 

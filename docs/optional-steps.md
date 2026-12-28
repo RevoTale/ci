@@ -118,10 +118,9 @@ Artifact tests and non-release builds omit `platforms`, using the BuildKit
 builder's native platform. With our local builder, this is the CI agent's
 platform. A remote builder uses its own platform.
 
-Only the candidate build sets `platforms: linux/arm64,linux/amd64`.
-Testing additional platforms is opt-in: set `platforms` explicitly on the
-relevant check step. Building both release platforms does not run the
-artifact-test target on both.
+For UCI releases, select [image platforms](release.md#image-platforms) in
+`.uci.json`. Set `platforms` on a check step only to test additional targets.
+Building both release platforms still runs `artifact-test` natively by default.
 
 The Task example does not configure cross-compilation. Its commands own
 their build targets; keep checks native unless the project opts in.

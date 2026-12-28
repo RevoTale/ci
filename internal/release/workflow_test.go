@@ -14,7 +14,7 @@ func TestUntrustedEventsCannotRelease(t *testing.T) {
 		t.Setenv("CI_PIPELINE_EVENT", event)
 
 		for _, step := range []string{mainStep, publishStep, sealStep, planStep, recordStep,
-			versionStep, stageStep, preflightStep, restoreStep, filesStep} {
+			snapshotStep, stageStep, preflightStep, restoreStep, filesStep} {
 			if allowedStep(step) {
 				t.Fatalf("%s allowed on %s", step, event)
 			}
@@ -89,7 +89,7 @@ func TestCandidateMetadata(t *testing.T) {
 	t.Setenv(checkBranch, "next-release/main")
 	t.Setenv("CI_COMMIT_REF", "refs/heads/next-release/main")
 
-	if err := Run(t.Context(), []string{versionStep}); err != nil {
+	if err := (Cycle{}).snapshot(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -100,6 +100,30 @@ func TestCandidateMetadata(t *testing.T) {
 
 	if err = Run(t.Context(), []string{stageStep}); !errors.Is(err, errStep) {
 		t.Fatalf("accepted missing image: %v", err)
+	}
+}
+
+func TestPlatformRequiresSupportedImageTarget(t *testing.T) {
+	t.Parallel()
+
+	cfg := settings{ImagePlatform: linuxAMD64}
+	if cfg.validate() == nil {
+		t.Fatal("accepted an image platform without images")
+	}
+
+	cfg.Images = []string{stageName}
+	for _, p := range []imagePlatform{linuxAMD64, linuxARM64, ""} {
+		cfg.ImagePlatform = p
+		if err := cfg.validate(); err != nil {
+			t.Errorf("rejected %q: %v", p, err)
+		}
+	}
+
+	for _, p := range []imagePlatform{testAMD64, "linux/arm", "linux/amd64\nPLUGIN_DRY_RUN=false", " "} {
+		cfg.ImagePlatform = p
+		if cfg.validate() == nil {
+			t.Errorf("accepted invalid platform %q", p)
+		}
 	}
 }
 

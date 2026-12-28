@@ -18,25 +18,25 @@ In [Woodpecker settings](https://woodpecker-ci.org/docs/usage/project-settings),
 
 ## Required merge check
 
-GitHub requires the same check on both kinds of PR. Woodpecker reports it from the last workflow for that event.
+RevoTale repositories can use the same GitHub check on both kinds of PR. Use the two filenames below only for final workflows without a matrix. The server matches names and events. Each repository controls the branch filters and required work.
 
 | Event | What must pass before `ci/ready` |
 | --- | --- |
-| Ordinary PR | Validation and both native image jobs → [pr-ready](../.woodpecker/pr-ready.yaml) |
-| Protected push to `next-release/main` | Both staged images, consumer smoke and manifest seal → [release-ready](../.woodpecker/release-ready.yaml) |
+| Ordinary PR | Validation and both native image jobs → [uci-pr-ready.yaml](../.woodpecker/uci-pr-ready.yaml) |
+| Protected push to `next-release/main` | Both staged images, consumer smoke and manifest seal → [uci-release-ready.yaml](../.woodpecker/uci-release-ready.yaml) |
 
-The final workflows have no checkout, secrets or tests. A manual run cannot satisfy the check. Keep both dependencies mandatory.
+The final workflows have no checkout, secrets or tests. A manual run cannot satisfy the check. Adapt each `depends_on` to the project's last required workflow. For a binary-only project, for example, wait for the tested binaries on PRs and the sealed manifest on release pushes. Keep both dependencies mandatory.
 
-Set this [server option](https://woodpecker-ci.org/docs/administration/configuration/server#status_context_format) under the Woodpecker server's Compose `environment` and recreate the server. It changes only these two statuses in `RevoTale/ci`.
+**Once per server.** Set this [option](https://woodpecker-ci.org/docs/administration/configuration/server#status_context_format) under the Woodpecker server's Compose `environment` and recreate the server. Other workflow names, numbered matrix jobs and organizations keep their default status names.
 
 ```yaml
 WOODPECKER_STATUS_CONTEXT_FORMAT: >-
-  {{if and (eq .owner "RevoTale") (eq .repo "ci") (eq .axis_id 0)
-  (or (and (eq .event "pr") (eq .workflow "pr-ready"))
-  (and (eq .event "push") (eq .workflow "release-ready")))}}ci/ready{{else}}{{ .context }}/{{ .event }}/{{ .workflow }}{{if not (eq .axis_id 0)}}/{{.axis_id}}{{end}}{{end}}
+  {{if and (eq .owner "RevoTale") (eq .axis_id 0)
+  (or (and (eq .event "pr") (eq .workflow "uci-pr-ready"))
+  (and (eq .event "push") (eq .workflow "uci-release-ready")))}}ci/ready{{else}}{{ .context }}/{{ .event }}/{{ .workflow }}{{if not (eq .axis_id 0)}}/{{.axis_id}}{{end}}{{end}}
 ```
 
-Verify that GitHub shows `ci/ready` pending while the run awaits approval. If you see `ci/woodpecker/pr/pr-ready` or `ci/woodpecker/push/release-ready`, check the server setting and retry the original event. Keep the [two candidate statuses](release.md#candidate-approval) unchanged.
+**Once per repository.** Verify both paths before requiring `ci/ready` on the default branch. While a run awaits approval, GitHub should show the check as pending. If you see `ci/woodpecker/pr/uci-pr-ready` or `ci/woodpecker/push/uci-release-ready`, check the server setting and retry the original event. Keep the [two candidate statuses](release.md#candidate-approval) unchanged.
 
 ## Before merging an ordinary PR
 
@@ -51,4 +51,4 @@ Verify that GitHub shows `ci/ready` pending while the run awaits approval. If yo
 
 ## After publication
 
-Check the Git tag against the release PR merge SHA. Pull each release tag as a consumer and compare its index digest with the approved manifest. Verify attached files by SHA-256. Replaying the original tag pipeline must preserve every digest and skip matching uploads. See [recovery](release.md#retry).
+Check the Git tag against the release PR merge SHA. Pull each release tag as a consumer and compare its digest with the approved manifest. Verify attached files by SHA-256. Replaying the original tag pipeline must preserve every digest and skip matching uploads. See [recovery](release.md#retry).

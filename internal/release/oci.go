@@ -91,7 +91,7 @@ func (r *Registry) Resolve(ctx context.Context, repo, ref string) (string, error
 	return desc.Digest.String(), err
 }
 
-// Promote copies the whole index by digest. Serialize writers for each destination.
+// Promote copies the manifest or index by digest. Serialize writers for each destination.
 func (r *Registry) Promote(ctx context.Context, dest *Registry, repo, hash, tag string) error {
 	src, err := r.repository(repo)
 	if err != nil {
@@ -229,13 +229,13 @@ func checkContent(ctx context.Context, src content.ReadOnlyStorage, root ocispec
 }
 
 // Use an independent client and token cache for the consuming identity.
-func (r *Registry) verifyRelease(ctx context.Context, repo, tag, hash string) error {
+func (r *Registry) verifyRelease(ctx context.Context, repo, tag, hash string, platform imagePlatform) error {
 	got, err := r.Resolve(ctx, repo, tag)
 	if err != nil || got != hash {
 		return fmt.Errorf("consumer pull %s:%s: %w", repo, tag, errors.Join(errOCITag, err))
 	}
 
-	return r.VerifyImage(ctx, repo, hash)
+	return r.VerifyImage(ctx, repo, hash, platform)
 }
 
 func releaseReader(prefix, username, password string) (*Registry, error) {

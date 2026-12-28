@@ -7,7 +7,7 @@
 - For simple tool checks, we chose Dockerfile targets instead: `artifact-test` extends the complete runtime stage and checks Go and Task through `RUN`.
 - CI then builds `release`, reusing matching cached layers. Test layers stay out of the published image.
 - This keeps the workflow based on standard build tooling and configuration, without our own scripts. The pattern works with Docker and Kubernetes agents; builder setup remains separate.
-- One native platform is enough for default checks. Artifact tests and
-  non-release builds use the builder's native platform; the release PR prepares ARM64 and AMD64.
-  The candidate smoke pulls the private images before approval. The tag
-  pipeline copies and verifies the approved index without invoking Buildx.
+- Artifact tests and non-release builds use the builder's native platform.
+  The release PR prepares [the selected platforms](docs/release.md#image-platforms),
+  ARM64 and AMD64 by default. Consumer smoke pulls the private images before
+  approval. The tag pipeline copies and verifies each approved digest without Buildx.

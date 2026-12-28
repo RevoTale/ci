@@ -3,6 +3,8 @@ package release
 import (
 	"context"
 	"errors"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/RevoTale/ci/internal/candidate"
@@ -37,7 +39,7 @@ func (s *stageStore) Get(_ context.Context, repo, key string) ([]byte, error) {
 	return s.receipt.data, nil
 }
 
-func (s *stageStore) VerifyImage(_ context.Context, _ string, hash string) error {
+func (s *stageStore) VerifyImage(_ context.Context, _ string, hash string, _ imagePlatform) error {
 	if hash != s.hash {
 		return errOCI
 	}
@@ -110,6 +112,53 @@ func TestIndependentImageRetries(t *testing.T) {
 
 	if base.uploads != 1 || wrapper.uploads != 1 || base.verified != 3 || wrapper.verified != 2 {
 		t.Fatalf("unexpected stage calls: base=%+v wrapper=%+v", base, wrapper)
+	}
+}
+
+func TestBuildPlatformSelection(t *testing.T) {
+	t.Setenv("CI_PIPELINE_RERUNS", "0")
+
+	for platform, want := range map[imagePlatform]string{
+		"": "linux/arm64,linux/amd64", linuxAMD64: linuxAMD64, linuxARM64: linuxARM64,
+	} {
+		build := stageFixture(t, stageName)
+		build.ImagePlatform = platform
+
+		if err := build.preflight(t.Context(), &stageStore{}); err != nil {
+			t.Fatal(err)
+		}
+
+		data, err := os.ReadFile(".uci/version.env")
+		if err != nil || !strings.HasSuffix(string(data), "\nPLUGIN_PLATFORMS="+want+"\n") {
+			t.Fatalf("preflight for %q produced %q, %v", platform, data, err)
+		}
+	}
+}
+
+func TestImageRetryBindsReleasePlatform(t *testing.T) {
+	t.Setenv("CI_PIPELINE_RERUNS", "0")
+
+	store := &stageStore{}
+	build := stageFixture(t, stageName)
+	build.ImagePlatform = linuxAMD64
+
+	if err := build.preflight(t.Context(), store); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := build.stage(t.Context(), store); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("CI_PIPELINE_RERUNS", "1")
+
+	for _, platform := range []imagePlatform{"", linuxARM64} {
+		retry := stageFixture(t, stageName)
+		retry.ImagePlatform = platform
+
+		if err := retry.preflight(t.Context(), store); !errors.Is(err, errPlan) {
+			t.Fatalf("reused an AMD64 build for %q: %v", platform, err)
+		}
 	}
 }
 

@@ -12,6 +12,12 @@ import (
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/memory"
+	"oras.land/oras-go/v2/content/oci"
+)
+
+const (
+	testAMD64 = "amd64"
+	testARM64 = "arm64"
 )
 
 func TestRegistryIsolation(t *testing.T) {
@@ -210,17 +216,162 @@ func platformImage(t *testing.T, store *memory.Store, arch string) ocispec.Descr
 
 	image := ocispec.Image{Platform: platform, Config: ocispec.ImageConfig{Labels: labels}}
 	config := pushJSON(t, store, ocispec.MediaTypeImageConfig, image)
-	manifest := ocispec.Manifest{SchemaVersion: 2, MediaType: ocispec.MediaTypeImageManifest, Config: config}
+	manifest := ocispec.Manifest{SchemaVersion: 2, MediaType: ocispec.MediaTypeImageManifest,
+		Config: config, Layers: []ocispec.Descriptor{}}
 	desc := pushJSON(t, store, manifest.MediaType, manifest)
 	desc.Platform = &platform
 
 	return desc
 }
 
+func testRoot(t *testing.T, store *memory.Store, root ocispec.Descriptor) string {
+	t.Helper()
+
+	hash := root.Digest.String()
+	// A registry resolves stored manifests by digest. The in-memory store needs a reference.
+	if err := store.Tag(t.Context(), root, hash); err != nil {
+		t.Fatal(err)
+	}
+
+	return hash
+}
+
+func testIndex(t *testing.T, store *memory.Store, entries ...ocispec.Descriptor) string {
+	t.Helper()
+
+	index := ocispec.Index{SchemaVersion: 2, MediaType: ocispec.MediaTypeImageIndex, Manifests: entries}
+
+	return testRoot(t, store, pushJSON(t, store, index.MediaType, index))
+}
+
+func singleManifestLayout(t *testing.T, src oras.ReadOnlyTarget, hash string) *buildLayout {
+	t.Helper()
+
+	path := t.TempDir()
+
+	dst, err := oci.New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = copyOCI(t.Context(), src, dst, hash, "build"); err != nil {
+		t.Fatal(err)
+	}
+
+	dir, err := os.OpenRoot(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { closeReadOnly(dir) })
+
+	layout, err := readLayout(dir)
+	if err != nil || layout.root.Digest.String() != hash {
+		t.Fatalf("read exported image %s: %v", hash, err)
+	}
+
+	return layout
+}
+
+func TestSingleManifestPromotion(t *testing.T) {
+	t.Parallel()
+
+	for _, arch := range []string{testAMD64, testARM64} {
+		build, dst := memory.New(), memory.New()
+		image := platformImage(t, build, arch)
+		image.Platform = nil // The registry returns only the manifest. Check its config.
+		hash := testRoot(t, build, image)
+		src := singleManifestLayout(t, build, hash)
+
+		if err := verifyOCI(t.Context(), src, hash, imagePlatform("linux/"+arch)); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := verifyOCI(t.Context(), src, hash, ""); !errors.Is(err, errOCI) {
+			t.Fatalf("accepted one manifest for a dual-platform release: %v", err)
+		}
+
+		for range 2 {
+			if err := copyOCI(t.Context(), src, dst, hash, githubTag); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		got, err := dst.Resolve(t.Context(), githubTag)
+		if err != nil || got.Digest != image.Digest {
+			t.Fatalf("published %s, expected %s, %v", got.Digest, image.Digest, err)
+		}
+	}
+}
+
+func TestRejectNullLayersBeforeStaging(t *testing.T) {
+	t.Parallel()
+
+	src := memory.New()
+	desc := platformImage(t, src, testAMD64)
+
+	manifest, err := readManifest(t.Context(), src, desc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	manifest.Layers = nil
+	hash := testRoot(t, src, pushJSON(t, src, manifest.MediaType, manifest))
+
+	if err = verifyOCI(t.Context(), src, hash, linuxAMD64); !errors.Is(err, errOCI) {
+		t.Fatalf("accepted a manifest with null layers: %v", err)
+	}
+}
+
+func attestationImage(t *testing.T, src *memory.Store) ocispec.Descriptor {
+	t.Helper()
+
+	config := pushJSON(t, src, ocispec.MediaTypeEmptyJSON, struct{}{})
+	manifest := ocispec.Manifest{SchemaVersion: 2, MediaType: ocispec.MediaTypeImageManifest,
+		Config: config, Layers: []ocispec.Descriptor{}}
+	proof := pushJSON(t, src, manifest.MediaType, manifest)
+	proof.Platform = &ocispec.Platform{OS: attestationPlatform, Architecture: attestationPlatform}
+	proof.Annotations = map[string]string{"vnd.docker.reference.type": "attestation-manifest"}
+
+	return proof
+}
+
+func TestSinglePlatformIndex(t *testing.T) {
+	t.Parallel()
+
+	src := memory.New()
+	image := platformImage(t, src, testAMD64)
+	proof := attestationImage(t, src)
+	hash := testIndex(t, src, image, proof)
+
+	if err := verifyOCI(t.Context(), src, hash, linuxAMD64); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, p := range []imagePlatform{"", linuxARM64} {
+		if err := verifyOCI(t.Context(), src, hash, p); !errors.Is(err, errOCI) {
+			t.Fatalf("accepted AMD64 for %q: %v", p, err)
+		}
+	}
+
+	wrong := image
+	wrong.Platform = &ocispec.Platform{OS: image.Platform.OS, Architecture: testARM64}
+	missing := image
+	missing.Platform = nil
+	contradictory := platformImage(t, src, testARM64)
+	contradictory.Annotations = proof.Annotations
+
+	for _, entries := range [][]ocispec.Descriptor{{image, image}, {wrong}, {missing}, {proof}, {image, contradictory}} {
+		if err := verifyOCI(t.Context(), src, testIndex(t, src, entries...), linuxAMD64); !errors.Is(err, errOCI) {
+			t.Errorf("accepted invalid index: %v", err)
+		}
+	}
+}
+
 func TestCandidateRequiresMetadataOnEveryPlatform(t *testing.T) {
 	t.Parallel()
 
-	for _, arch := range []string{"arm64", "amd64"} {
+	for _, arch := range []string{testARM64, testAMD64} {
 		image := ocispec.Image{OS: "linux", Architecture: arch}
 		image.Config.Labels = map[string]string{
 			"org.opencontainers.image.title":       "tool",
@@ -244,14 +395,8 @@ func TestMultiPlatformPromotion(t *testing.T) {
 	t.Parallel()
 
 	src, dst := memory.New(), memory.New()
-	entries := []ocispec.Descriptor{platformImage(t, src, "arm64"), platformImage(t, src, "amd64")}
-	index := ocispec.Index{SchemaVersion: 2, MediaType: ocispec.MediaTypeImageIndex, Manifests: entries}
-	desc := pushJSON(t, src, index.MediaType, index)
-	hash := desc.Digest.String()
-
-	if err := src.Tag(t.Context(), desc, hash); err != nil {
-		t.Fatal(err)
-	}
+	entries := []ocispec.Descriptor{platformImage(t, src, testARM64), platformImage(t, src, testAMD64)}
+	hash := testIndex(t, src, entries...)
 
 	for range 2 {
 		if err := copyOCI(t.Context(), src, dst, hash, "v1.0.0"); err != nil {
@@ -259,15 +404,30 @@ func TestMultiPlatformPromotion(t *testing.T) {
 		}
 	}
 
-	if err := verifyPlatforms(t.Context(), dst, entries); err != nil {
+	if err := verifyOCI(t.Context(), src, hash, ""); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := verifyPlatforms(t.Context(), dst, entries[:1]); !errors.Is(err, errOCI) {
+	if err := verifyPlatforms(t.Context(), dst, entries, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := verifyPlatforms(t.Context(), dst, entries[:1], ""); !errors.Is(err, errOCI) {
 		t.Errorf("accepted incomplete platform list: %v", err)
 	}
 
 	if err := copyOCI(t.Context(), src, dst, entries[0].Digest.String(), "v1.0.0"); !errors.Is(err, errOCITag) {
 		t.Errorf("expected tag conflict, got %v", err)
+	}
+}
+
+func TestRejectExtraPlatform(t *testing.T) {
+	t.Parallel()
+
+	src := memory.New()
+	hash := testIndex(t, src, platformImage(t, src, testARM64), platformImage(t, src, testAMD64))
+
+	if err := verifyOCI(t.Context(), src, hash, linuxAMD64); !errors.Is(err, errOCI) {
+		t.Errorf("accepted unexpected ARM64 image: %v", err)
 	}
 }

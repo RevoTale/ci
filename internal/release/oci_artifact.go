@@ -162,7 +162,7 @@ func readManifest(ctx context.Context, src content.Fetcher, desc ocispec.Descrip
 		return ocispec.Manifest{}, fmt.Errorf("decode manifest: %w", err)
 	}
 
-	if manifest.SchemaVersion != 2 || manifest.MediaType != ocispec.MediaTypeImageManifest {
+	if manifest.SchemaVersion != 2 || manifest.MediaType != ocispec.MediaTypeImageManifest || manifest.Layers == nil {
 		return ocispec.Manifest{}, errOCI
 	}
 

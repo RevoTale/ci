@@ -16,6 +16,9 @@ import (
 	"oras.land/oras-go/v2/content/oci"
 )
 
+// BuildKit marks attestation descriptors as unknown/unknown.
+const attestationPlatform = "unknown"
+
 // Record the verified local layout before the tag becomes visible. A lost
 // response after the registry write can then be recovered on the next run.
 func (r *Registry) publishLayout(ctx context.Context, build imageBuild, path string) (string, error) {
@@ -52,7 +55,7 @@ func (r *Registry) publishLayout(ctx context.Context, build imageBuild, path str
 }
 
 func (r *Registry) recordLayout(ctx context.Context, src *buildLayout, build imageBuild, hash string) error {
-	if err := verifyOCI(ctx, src, hash); err != nil {
+	if err := verifyOCI(ctx, src, hash, build.ImagePlatform); err != nil {
 		return err
 	}
 
@@ -155,17 +158,17 @@ func decodeIndex(data []byte) (ocispec.Index, error) {
 	return index, nil
 }
 
-// VerifyImage downloads and verifies the index and its complete content by digest.
-func (r *Registry) VerifyImage(ctx context.Context, repo, hash string) error {
+// VerifyImage checks every selected platform and the complete content by digest.
+func (r *Registry) VerifyImage(ctx context.Context, repo, hash string, platform imagePlatform) error {
 	src, err := r.repository(repo)
 	if err != nil {
 		return err
 	}
 
-	return verifyOCI(ctx, src, hash)
+	return verifyOCI(ctx, src, hash, platform)
 }
 
-func verifyOCI(ctx context.Context, src oras.ReadOnlyTarget, hash string) error {
+func verifyOCI(ctx context.Context, src oras.ReadOnlyTarget, hash string, platform imagePlatform) error {
 	if !validDigest(hash) {
 		return errOCI
 	}
@@ -175,28 +178,49 @@ func verifyOCI(ctx context.Context, src oras.ReadOnlyTarget, hash string) error 
 		return err
 	}
 
+	// Buildx can emit a bare manifest or an index with provenance for one platform.
+	if root.MediaType == ocispec.MediaTypeImageManifest && platform != "" {
+		return verifyPlatforms(ctx, src, []ocispec.Descriptor{root}, platform)
+	}
+
+	entries, err := imageIndex(ctx, src, root)
+	if err != nil {
+		return err
+	}
+
+	return verifyPlatforms(ctx, src, entries, platform)
+}
+
+func imageIndex(ctx context.Context, src content.Fetcher, root ocispec.Descriptor) ([]ocispec.Descriptor, error) {
 	if root.MediaType != ocispec.MediaTypeImageIndex {
-		return errOCI
+		return nil, errOCI
 	}
 
 	data, err := fetchJSON(ctx, src, root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	index, err := decodeIndex(data)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	return verifyPlatforms(ctx, src, index.Manifests)
+	for _, entry := range index.Manifests {
+		p := entry.Platform
+		if p == nil || (attestation(entry) && (p.OS != attestationPlatform || p.Architecture != attestationPlatform)) {
+			return nil, errOCI
+		}
+	}
+
+	return index.Manifests, nil
 }
 
-func verifyPlatforms(ctx context.Context, src content.Fetcher, entries []ocispec.Descriptor) error {
+func verifyPlatforms(ctx context.Context, src content.Fetcher, images []ocispec.Descriptor, want imagePlatform) error {
 	seen := make(map[string]bool)
 	platforms := make(map[string]bool)
 
-	for _, entry := range entries {
+	for _, entry := range images {
 		manifest, err := readManifest(ctx, src, entry)
 		if err != nil {
 			return err
@@ -217,11 +241,15 @@ func verifyPlatforms(ctx context.Context, src content.Fetcher, entries []ocispec
 		}
 	}
 
-	if !platforms["amd64"] || !platforms["arm64"] {
-		return fmt.Errorf("%w: missing linux/amd64 or linux/arm64", errOCI)
+	if targets := want.targets(); len(targets) == 0 || !sameNames(platforms, targets) {
+		return fmt.Errorf("%w: expected release platforms %v", errOCI, targets)
 	}
 
 	return nil
+}
+
+func attestation(entry ocispec.Descriptor) bool {
+	return entry.Annotations["vnd.docker.reference.type"] == "attestation-manifest"
 }
 
 func verifyConfig(
@@ -232,7 +260,7 @@ func verifyConfig(
 		return err
 	}
 
-	if entry.Annotations["vnd.docker.reference.type"] == "attestation-manifest" {
+	if attestation(entry) {
 		return nil
 	}
 
@@ -241,12 +269,16 @@ func verifyConfig(
 		return fmt.Errorf("decode config: %w", err)
 	}
 
-	if entry.Platform == nil || entry.Platform.OS != "linux" || image.OS != entry.Platform.OS ||
-		image.Architecture != entry.Platform.Architecture || platforms[image.Architecture] {
+	if p := entry.Platform; p != nil && (image.OS != p.OS || image.Architecture != p.Architecture) {
 		return errOCI
 	}
 
-	platforms[image.Architecture] = true
+	name := image.OS + "/" + image.Architecture
+	if image.OS != "linux" || platforms[name] {
+		return errOCI
+	}
+
+	platforms[name] = true
 
 	return verifyLabels(&image)
 }
