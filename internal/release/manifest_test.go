@@ -207,7 +207,7 @@ func TestSealRetry(t *testing.T) {
 		githubGet("/pulls", "["+githubPullJSON+`,"state":"open"}]`),
 		prepareHead(testBase, later),
 		githubGet("/compare/"+later+"..."+head, `{"status":"ahead","merge_base_commit":{"sha":"`+later+`"}}`),
-		cycleCommit(head), cycleCommit(head),
+		cycleCommit(head),
 		githubExchange{http.MethodPost, "/statuses/" + head, "{}"},
 	)
 

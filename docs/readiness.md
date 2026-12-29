@@ -9,7 +9,7 @@ Use this checklist after [operator setup](release.md#operator-setup). Keep the c
 | GitHub | Require PRs into `main`, an up-to-date base and [`ci/ready`](#required-merge-check). Only the release bot can update `next-release/main`. Only the publisher can create stable tags. Nobody can move or delete them. |
 | Optional AI review | The repository runs its own review workflow. GitHub blocks a failed review only when its status is required. |
 | Woodpecker | Use an isolated builder. Keep repository trust off. Hold untrusted runs and the release branch push until approved. Disable cancellation of previous **push** pipelines so a later merge cannot interrupt tagging. Cancellation for ordinary PRs is optional. |
-| Private OCI | Set `UCI_REGISTRY` before YAML evaluation. Verify the staging account can write and the reader can pull. Neither PR code nor Buildx receives those credentials. Candidate tags must be immutable. |
+| Private OCI | Set `UCI_REGISTRY` before YAML evaluation. With disposable tags, check that staging can create but cannot overwrite or delete. The archive account can move a candidate to `obsolete-*` but cannot create a candidate or delete by digest. The reader can only pull. Keep these credentials out of PRs and Buildx. |
 | GitHub identities | Set `UCI_CANDIDATE_OWNER` and `UCI_WOODPECKER_OWNER` to the two [status creators](release.md#candidate-approval) for `uci main` and `uci publish`. Leave `UCI_STATUS_OWNER` unset unless PR reuse is trusted. |
 
 For RevoTale/ci, check [main](https://api.github.com/repos/RevoTale/ci/branches/main), [the release branch](https://api.github.com/repos/RevoTale/ci/branches/next-release%2Fmain), [rulesets](https://api.github.com/repos/RevoTale/ci/rulesets) and [Woodpecker settings](https://ci.revotale.com/api/repos/4). Verify the actual rules and bypass lists as an administrator.
@@ -23,9 +23,9 @@ RevoTale repositories can use the same GitHub check on both kinds of PR. Use the
 | Event | What must pass before `ci/ready` |
 | --- | --- |
 | Ordinary PR | Validation and both native image jobs → [uci-pr-ready.yaml](../.woodpecker/uci-pr-ready.yaml) |
-| Protected push to `next-release/main` | Both staged images, consumer smoke and manifest seal → [uci-release-ready.yaml](../.woodpecker/uci-release-ready.yaml) |
+| Protected push to `next-release/main` | Both staged images, consumer smoke, seal and retirement → [uci-release-ready.yaml](../.woodpecker/uci-release-ready.yaml) |
 
-The final workflows have no checkout, secrets or tests. A manual run cannot satisfy the check. Adapt each `depends_on` to the project's last required workflow. For a binary-only project, for example, wait for the tested binaries on PRs and the sealed manifest on release pushes. Keep both dependencies mandatory.
+The final workflows have no checkout, secrets or tests. A manual run cannot satisfy the check. Adapt each `depends_on` to the project's last required workflow. For a binary-only project, for example, wait for the tested binaries on PRs and the complete candidate workflow on release pushes. Keep both dependencies mandatory.
 
 **Once per server.** Set this [option](https://woodpecker-ci.org/docs/administration/configuration/server#status_context_format) under the Woodpecker server's Compose `environment` and recreate the server. Other workflow names, numbered matrix jobs and organizations keep their default status names.
 

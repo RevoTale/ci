@@ -55,6 +55,24 @@ func (store retiringRegistry) RoundTrip(req *http.Request) (*http.Response, erro
 	return store.fileRegistry.RoundTrip(req)
 }
 
+func TestArchiveRejectsInvalidTargets(t *testing.T) {
+	t.Parallel()
+
+	cycle, _ := fileCycle(t)
+	old, next := candidatePrefix+head, obsoletePrefix+head
+
+	for _, target := range []struct{ repo, from, to string }{
+		{planRepo, old, obsoletePrefix + later},
+		{planRepo, candidatePrefix + "invalid", obsoletePrefix + "invalid"},
+		{checkRepository, old, next},
+	} {
+		err := cycle.Store.Archive(t.Context(), target.repo, retiredHash, target.from, target.to)
+		if !errors.Is(err, errOCI) {
+			t.Fatalf("accepted invalid retirement %+v: %v", target, err)
+		}
+	}
+}
+
 func TestArchiveAfterInterruptedUntag(t *testing.T) {
 	t.Parallel()
 

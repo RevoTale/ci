@@ -15,6 +15,7 @@ Keep other steps only when the project implements that capability.
 | `task test:artifact` | Check the built artifacts without rebuilding them. |
 | `uci restore` then `uci files` | Reuse the verified file set or build and test it in the candidate workflow. |
 | `uci seal` | Record tested files and image digests on the protected candidate push. |
+| `uci retire` | After `seal`, archive older candidates using a separate account. |
 | `uci publish` | Promote approved artifacts on the matching Git tag. |
 
 Each project implements its own Task commands.
@@ -27,7 +28,8 @@ flowchart LR
     I["integration · optional"] -.-> B
     B --> A["test:artifact"]
     A --> P["seal candidate"]
-    P -.-> R["publish · tag only"]
+    P --> T["retire older candidates"]
+    T -.-> R["publish · tag only"]
 ```
 
 Every project runs lint and unit. File releases also require build and artifact tests. Docker releases require [image metadata](../README.md#required-docker-settings), artifact tests and consumer smoke.

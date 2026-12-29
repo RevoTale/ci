@@ -235,10 +235,6 @@ func (c Cycle) save(ctx context.Context, plan Manifest) (string, error) {
 		return "", err
 	}
 
-	if err = c.retire(ctx, plan.Source); err != nil {
-		return "", err
-	}
-
 	return hash, c.report(ctx, successState, hash)
 }
 

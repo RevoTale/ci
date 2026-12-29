@@ -25,6 +25,7 @@ const (
 	pendingStep   = "pending"
 	failureStep   = "failure"
 	sealStep      = "seal"
+	retireStep    = "retire"
 	publishStep   = "publish"
 	tagEnv        = "CI_COMMIT_TAG"
 	storeEnv      = "UCI_STORE"
@@ -57,7 +58,7 @@ func Run(ctx context.Context, args []string) error {
 	step := args[0]
 	if step == "help" {
 		log.Print("uci {plan|check|record} {lint|unit} | " +
-			"pending | failure | preflight IMAGE | stage IMAGE | restore | files | snapshot | seal | main | publish")
+			"pending | failure | preflight IMAGE | stage IMAGE | restore | files | snapshot | seal | retire | main | publish")
 
 		return nil
 	}
@@ -150,7 +151,7 @@ func allowedPush(step string, base bool) bool {
 		return true
 	case mainStep:
 		return base
-	case preflightStep, stageStep, sealStep, snapshotStep, restoreStep, filesStep, pendingStep, failureStep:
+	case preflightStep, stageStep, sealStep, retireStep, snapshotStep, restoreStep, filesStep, pendingStep, failureStep:
 		return !base
 	default:
 		return false
@@ -235,7 +236,7 @@ func gitInput(ctx context.Context, object string) ([]byte, error) {
 
 func verifyNotes(ctx context.Context, step string) error {
 	switch step {
-	case sealStep, restoreStep, preflightStep, stageStep, snapshotStep, publishStep:
+	case sealStep, retireStep, restoreStep, preflightStep, stageStep, snapshotStep, publishStep:
 		data, err := gitInput(ctx, "HEAD:CHANGELOG.md")
 		if err != nil {
 			return err
@@ -285,8 +286,8 @@ func (c Cycle) execute(ctx context.Context, args []string) error {
 		return c.imageStep(ctx, args[0], args[1])
 	case snapshotStep:
 		return c.snapshot(ctx)
-	case sealStep:
-		return c.sealCandidate(ctx)
+	case sealStep, retireStep:
+		return c.finishCandidate(ctx, args[0])
 	case publishStep:
 		return c.deliver(ctx)
 	default:
@@ -294,10 +295,14 @@ func (c Cycle) execute(ctx context.Context, args []string) error {
 	}
 }
 
-func (c Cycle) sealCandidate(ctx context.Context) error {
+func (c Cycle) finishCandidate(ctx context.Context, step string) error {
 	tag, _, err := releaseNotes()
 	if err != nil {
 		return err
+	}
+
+	if step == retireStep {
+		return c.retire(ctx, tag)
 	}
 
 	hash, err := c.Seal(ctx, tag)

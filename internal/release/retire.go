@@ -2,6 +2,7 @@ package release
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -16,10 +17,21 @@ type candidateStore interface {
 
 const obsoletePrefix = "obsolete-"
 
-// Prepare writes the protected base first and the previous release PR head second.
-func (c Cycle) retire(ctx context.Context, current Source) error {
-	if current.HeadSHA != c.Commit || current.Tree != c.Tree || !commitSHA(c.Commit) {
-		return errUnverified
+// Run with a separate account after seal. Re-read the open PR and its immutable
+// manifest before walking the previous release heads, even on a retry.
+func (c Cycle) retire(ctx context.Context, tag string) error {
+	current, err := c.Forge.Candidate(ctx, c.Commit)
+	if err != nil {
+		return err
+	}
+
+	hash, err := c.Store.Resolve(ctx, planRepo, candidatePrefix+c.Commit)
+	if err != nil || !validDigest(hash) {
+		return errors.Join(errPlan, err)
+	}
+
+	if _, err := c.verifiedPlan(ctx, hash, current, tag); err != nil {
+		return err
 	}
 
 	var tip changeCommit
@@ -32,6 +44,7 @@ func (c Cycle) retire(ctx context.Context, current Source) error {
 		return errUnverified
 	}
 
+	// Prepare writes the protected base first and the previous release PR head second.
 	old := previousHead(tip)
 	if old == "" {
 		return nil

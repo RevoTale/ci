@@ -189,12 +189,34 @@ func TestRetireIgnoresAnotherPull(t *testing.T) {
 func TestRetireFirstRevision(t *testing.T) {
 	t.Parallel()
 
-	current := Source{Repo: testRepo, Base: testBase, Number: 15, HeadSHA: head, Tree: githubTree}
-	client := githubFixture(t, githubGet("/git/commits/"+head,
-		`{"message":"🎉 Release 0.1.9","tree":{"sha":"`+githubTree+`"},"parents":[{"sha":"`+later+`"}]}`))
-	cycle := Cycle{Forge: client, Commit: head, Tree: githubTree}
+	cycle, _ := sealedCycle(t)
+	cycle.Commit = head
+	first := githubGet("/git/commits/"+head,
+		`{"message":"🎉 Release 0.1.9","tree":{"sha":"`+githubTree+`"},"parents":[{"sha":"`+later+`"}]}`)
+	cycle.Forge = githubFixture(t, append(retirementChecks()[1:], first)...)
 
-	if err := cycle.retire(t.Context(), current); err != nil {
+	if err := cycle.retire(t.Context(), githubTag); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRetireNeedsMatchingSeal(t *testing.T) {
+	t.Parallel()
+
+	cycle, _ := sealedCycle(t)
+	cycle.Commit = head
+
+	// Neither a missing seal nor a different version may start the history walk.
+	cycle.Forge = githubFixture(t, retirementChecks()[1:]...)
+	if err := cycle.retire(t.Context(), "v1.2.3"); !errors.Is(err, errPlan) {
+		t.Fatalf("retired against another version: %v", err)
+	}
+
+	cycle, _ = fileCycle(t)
+	cycle.Commit = head
+	cycle.Forge = githubFixture(t, retirementChecks()[1:]...)
+
+	if err := cycle.retire(t.Context(), githubTag); !errors.Is(err, errPlan) {
+		t.Fatalf("retired before sealing: %v", err)
 	}
 }

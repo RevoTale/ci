@@ -134,9 +134,15 @@ func copyOCI(ctx context.Context, src oras.ReadOnlyTarget, dst oras.Target, hash
 	return nil
 }
 
+func retirementTags(old, obsolete string) bool {
+	sha, ok := strings.CutPrefix(old, candidatePrefix)
+
+	return ok && commitSHA(sha) && obsolete == obsoletePrefix+sha
+}
+
 // Archive moves a retired candidate to a fresh retention tag. No digest is deleted.
 func (r *Registry) Archive(ctx context.Context, repo, hash, oldTag, obsoleteTag string) error {
-	if !strings.HasPrefix(oldTag, "candidate-") || !validOCITag(oldTag) || !strings.HasPrefix(obsoleteTag, "obsolete-") {
+	if !retirementTags(oldTag, obsoleteTag) || repo == checkRepository || !validDigest(hash) {
 		return errOCI
 	}
 

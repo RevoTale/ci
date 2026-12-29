@@ -4,7 +4,7 @@ labels:
 variables:
   - &install-uci >-
     install -m 0500 .uci/uci /tmp/uci &&
-    echo 'e4765d15031ad9172256041ae0b6173bf9dec50271ee48b9bc7f4927dc3b0273  /tmp/uci' | sha256sum --check -
+    echo '5c5d94a57de9fde0b80433de15f2972795bc9e0c531fbf7aa757976eec1cbdc3  /tmp/uci' | sha256sum --check -
 
 when:
   - event: push
@@ -66,6 +66,18 @@ steps:
     commands:
       - *install-uci
       - /tmp/uci seal
+
+  # Only this account can untag a superseded candidate. It cannot stage one.
+  - name: retire
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    environment:
+      UCI_TOKEN: {from_secret: uci_read_token}
+      UCI_STORE: "${UCI_REGISTRY}/revotale/ci"
+      UCI_STORE_USERNAME: {from_secret: uci_archive_username}
+      UCI_STORE_PASSWORD: {from_secret: uci_archive_password}
+    commands:
+      - *install-uci
+      - /tmp/uci retire
 
   - name: candidate-failed
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
