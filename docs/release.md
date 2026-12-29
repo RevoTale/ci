@@ -77,7 +77,7 @@ Before merge, compare the [live run with GitHub](readiness.md#before-merging-a-r
 
 This repository uses the verified v0.1.8 base and Buildx wrapper until UCI can publish itself. This wrapper enforces the four required labels. It can still repeat Buildx on a candidate restart. Staging keeps the original verified digest.
 
-1. A credential-free step runs `task uci:bootstrap` on Linux ARM64. It builds the controller with Go 1.27.3 and prints its SHA-256.
+1. A credential-free step runs `task uci:bootstrap` on Linux ARM64. It builds the controller with Go 1.27.5 and prints its SHA-256. The pinned v0.1.8 base downloads this toolchain through the Go module proxy. Keep checksum verification enabled.
 2. Each protected step copies the controller to its own `/tmp/uci`. The checksum in the reviewed workflow must match before it runs. If the controller changes, rebuild from a clean checkout and update every `install-uci` anchor in the same PR. Never copy a checksum from an untrusted run.
 3. After a successful release, allowlist the verified Buildx tag and index digest. Pin both new images in all workflows. Replace bootstrap and checksum commands with direct calls to `/usr/local/bin/uci` from the pinned base. Keep `uci_image` on both candidate targets and update [the environment](../.uci.json).
 4. Let the first candidate with the new pins pass, then restart that same protected push. Both product steps should log `Reusing verified candidate` with their original digests. Only the smoke fixture should invoke Buildx.
@@ -130,7 +130,7 @@ Use a registry supporting OCI 1.1 artifacts and tag-only deletion. Zot is one op
 | Partial image copy or asset upload | Retry the tag pipeline. Matching artifacts stay untouched. Only a known empty GitHub `starter` on the matching draft can be removed and reuploaded. A late retry preserves a newer stable release as Latest. |
 | Unexpected digest, foreign status, inconsistent draft or missing manifest | Stop and investigate. Restore the approved bytes or prepare a new version. Never move a published tag. |
 
-Publication across packages is not atomic. After a retry, compare the release PR's status digest with the stored manifest, verify each public image digest and confirm the Git tag still resolves to the recorded merge. See [local checks](local-verification.md).
+Before copying images, UCI checks existing GitHub release notes and assets for conflicts. It checks again before finishing the release. Publication across packages is not atomic. After a retry, compare the release PR's status digest with the stored manifest, verify each public image digest and confirm the Git tag still resolves to the recorded merge. See [local checks](local-verification.md).
 
 ## Consumer setup
 

@@ -18,7 +18,7 @@ concurrency:
 variables:
   - &install-uci >-
     install -m 0500 .uci/uci /tmp/uci &&
-    echo 'be43c9e3d0b1cab16cc5e266667c5ae7a4138b846fc50b28db0e98a7497f6221  /tmp/uci' | sha256sum --check -
+    echo 'e4765d15031ad9172256041ae0b6173bf9dec50271ee48b9bc7f4927dc3b0273  /tmp/uci' | sha256sum --check -
 
 steps:
   - name: bootstrap

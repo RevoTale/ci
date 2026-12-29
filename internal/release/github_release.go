@@ -32,10 +32,36 @@ func (r githubRelease) path() string {
 	return "/releases/" + strconv.FormatInt(r.ID, 10)
 }
 
+func (r githubRelease) matches(tag, notes string) bool {
+	return r.ID > 0 && r.Tag == tag && r.Body == notes && !r.Prerelease
+}
+
 type githubAsset struct {
 	Size                *int64
 	Name, Digest, State string
 	ID                  int64
+}
+
+// Inspect existing GitHub state before writing any public image tag. Finish
+// repeats these reads because a registry copy can take several minutes.
+func (g *GitHub) checkRelease(ctx context.Context, tag, sha, notes string, assets map[string]string) error {
+	if err := g.verifyRef(ctx, tag, sha); err != nil {
+		return err
+	}
+
+	paths, err := indexAssets(assets)
+	if err != nil {
+		return err
+	}
+
+	release, err := g.findRelease(ctx, tag, notes)
+	if err != nil || release.ID == 0 {
+		return err
+	}
+
+	_, err = g.checkAssets(ctx, release, paths, assets)
+
+	return err
 }
 
 // Finish resumes a draft, verifies its exact set of files and publishes it last.
@@ -100,18 +126,18 @@ func indexAssets(assets map[string]string) (map[string]string, error) {
 	return paths, nil
 }
 
-func (g *GitHub) findOrDraft(ctx context.Context, tag, sha, notes string) (githubRelease, error) {
+func (g *GitHub) findRelease(ctx context.Context, tag, notes string) (githubRelease, error) {
 	// The release-by-tag endpoint only returns published releases.
 	all, err := githubList[githubRelease](ctx, g, "/releases")
 	if err != nil {
 		return githubRelease{}, err
 	}
 
-	var release githubRelease
+	release := githubRelease{Tag: tag}
 
 	for _, item := range all {
 		if item.Tag == tag {
-			if release.ID != 0 || item.ID <= 0 || item.Body != notes || item.Prerelease {
+			if release.ID != 0 || !item.matches(tag, notes) {
 				return githubRelease{}, fmt.Errorf("%w: conflicting release for %s", errConflict, tag)
 			}
 
@@ -119,16 +145,21 @@ func (g *GitHub) findOrDraft(ctx context.Context, tag, sha, notes string) (githu
 		}
 	}
 
-	if release.ID == 0 {
-		release, err = g.draft(ctx, tag, sha, notes)
-		if err != nil {
-			return githubRelease{}, err
-		}
-	}
-
 	release.makeLatest = !slices.ContainsFunc(all, release.hasNewerStable)
 
 	return release, nil
+}
+
+func (g *GitHub) findOrDraft(ctx context.Context, tag, sha, notes string) (githubRelease, error) {
+	release, err := g.findRelease(ctx, tag, notes)
+	if err != nil || release.ID != 0 {
+		return release, err
+	}
+
+	draft, err := g.draft(ctx, tag, sha, notes)
+	draft.makeLatest = release.makeLatest
+
+	return draft, err
 }
 
 func (r githubRelease) hasNewerStable(other githubRelease) bool {
@@ -144,20 +175,26 @@ func (g *GitHub) draft(ctx context.Context, tag, sha, notes string) (githubRelea
 		return githubRelease{}, err
 	}
 
-	if release.ID <= 0 || release.Tag != tag || release.Body != notes || !release.Draft || release.Prerelease {
+	if !release.Draft || !release.matches(tag, notes) {
 		return githubRelease{}, errGitHub
 	}
 
 	return release, nil
 }
 
-func (g *GitHub) syncAssets(ctx context.Context, release githubRelease, paths, assets map[string]string) error {
+func (g *GitHub) checkAssets(
+	ctx context.Context, release githubRelease, paths, assets map[string]string,
+) (map[string]int64, error) {
 	present, err := githubList[githubAsset](ctx, g, release.path()+"/assets")
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	starters, err := release.pendingAssets(present, paths, assets)
+	return release.pendingAssets(present, paths, assets)
+}
+
+func (g *GitHub) syncAssets(ctx context.Context, release githubRelease, paths, assets map[string]string) error {
+	starters, err := g.checkAssets(ctx, release, paths, assets)
 	if err != nil {
 		return err
 	}
@@ -280,7 +317,7 @@ func (g *GitHub) publish(ctx context.Context, release githubRelease, sha string)
 		return err
 	}
 
-	if result.ID != release.ID || result.Tag != release.Tag || result.Draft || result.Body != release.Body {
+	if result.ID != release.ID || result.Draft || !result.matches(release.Tag, release.Body) {
 		return errGitHub
 	}
 

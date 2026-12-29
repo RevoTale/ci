@@ -288,6 +288,18 @@ func TestFinishRejectsMovedTag(t *testing.T) {
 	}
 }
 
+func TestFinishRejectsUnexpectedPrerelease(t *testing.T) {
+	t.Parallel()
+
+	prerelease := strings.Replace(githubPublished, "{", `{"prerelease":true,`, 1)
+	client := githubFixture(t, githubRef(merge), githubGet(cycleReleases, "["+githubDraft+"]"),
+		githubGet(cycleAssets, "[]"), githubRef(merge), githubExchange{http.MethodPatch, cycleRelease, prerelease})
+
+	if err := client.Finish(t.Context(), githubTag, merge, "notes", nil); !errors.Is(err, errGitHub) {
+		t.Fatalf("expected rejection of a prerelease, got %v", err)
+	}
+}
+
 const githubStarter = `{"name":"cli","id":41,"size":0,"state":"starter","digest":null}`
 
 func TestRetryInterruptedUploadAfterAnotherRelease(t *testing.T) {

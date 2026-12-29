@@ -178,16 +178,26 @@ func (c Cycle) Publish(ctx context.Context, tag string) error {
 		return err
 	}
 
+	return c.publishArtifacts(ctx, plan, notes)
+}
+
+func (c Cycle) publishArtifacts(ctx context.Context, plan Manifest, notes string) error {
 	files, err := c.restoreFiles(ctx, plan)
 	if err != nil {
 		return err
 	}
 
-	if err = c.promote(ctx, plan); err != nil {
-		return err
+	if len(plan.Images) > 0 {
+		if err = c.Forge.checkRelease(ctx, plan.Version, c.Commit, notes, files); err != nil {
+			return err
+		}
+
+		if err = c.promote(ctx, plan); err != nil {
+			return err
+		}
 	}
 
-	return c.Forge.Finish(ctx, tag, c.Commit, notes, files)
+	return c.Forge.Finish(ctx, plan.Version, c.Commit, notes, files)
 }
 
 func (c Cycle) verifiedPlan(ctx context.Context, hash string, source Source, tag string) (Manifest, error) {

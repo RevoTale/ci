@@ -164,12 +164,12 @@ type checkStatus struct {
 	TargetURL      string `json:"target_url"` //nolint:tagliatelle // GitHub REST field name.
 }
 
-// GitHub returns statuses newest first. Never fall back to an older success.
+// GitHub returns statuses newest first and treats context names as case-insensitive.
 func trustedValidation(statuses []checkStatus) bool {
 	owner := os.Getenv(checkOwner)
 
 	for _, status := range statuses {
-		if status.Context == checkContext {
+		if strings.EqualFold(status.Context, checkContext) {
 			return owner != "" && strings.EqualFold(status.Creator.Login, owner) &&
 				status.State == successState && trustedTarget(status.TargetURL)
 		}

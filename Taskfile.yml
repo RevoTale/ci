@@ -3,11 +3,10 @@ version: "3"
 tasks:
   uci:bootstrap:
     desc: Build a reproducible controller for the first release
-    env:
-      CGO_ENABLED: "0"
     cmds:
       - mkdir -m 700 .uci
-      - go build -mod=readonly -buildvcs=false -trimpath -o .uci/uci ./cmd/uci
+      # The released base sets GOTOOLCHAIN=local, which takes precedence over Task's env.
+      - env GOTOOLCHAIN=go1.27.5 CGO_ENABLED=0 go build -mod=readonly -buildvcs=false -trimpath -o .uci/uci ./cmd/uci
       - sha256sum .uci/uci
 
   lint:

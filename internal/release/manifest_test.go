@@ -95,7 +95,7 @@ func (store candidateRegistry) seedCheck(t *testing.T, name string) {
 	store[prefix+record.tag] = store[prefix+hash]
 }
 
-func sealedCycle(t *testing.T) (Cycle, string) {
+func sealedCycle(t *testing.T, images ...string) (Cycle, string) {
 	t.Helper()
 
 	store, err := NewRegistry("oci.example/team", "reader", "fixture")
@@ -108,11 +108,32 @@ func sealedCycle(t *testing.T) (Cycle, string) {
 	transport.seedCheck(t, checkLint)
 	transport.seedCheck(t, checkUnit)
 
-	file := transport.seed(t, fileRepo(cycleFile), fileType, cycleFile, []byte(cycleData))
+	cycle := Cycle{Store: store, Owner: checkBot, Images: images, Files: []string{cycleFile},
+		Commit: merge, Tree: githubTree, Environment: checkEnv}
+	if len(images) > 0 {
+		cycle.ImagePlatform = linuxAMD64
+	}
+
+	return cycle, transport.seedPlan(t, cycle)
+}
+
+func (store candidateRegistry) seedPlan(t *testing.T, cycle Cycle) string {
+	t.Helper()
+
+	file := store.seed(t, fileRepo(cycleFile), fileType, cycleFile, []byte(cycleData))
 	plan := Manifest{
 		Source:  Source{Repo: testRepo, Base: testBase, HeadSHA: head, Number: 15, Tree: githubTree},
-		Version: githubTag, Environment: checkEnv, Checks: []string{checkLint, checkUnit, "artifact-test"},
+		Version: githubTag, Environment: checkEnv, ImagePlatform: cycle.ImagePlatform,
+		Checks: []string{checkLint, checkUnit, "artifact-test"},
 		Images: map[string]string{}, Files: map[string]File{cycleFile: {Digest: file, SHA256: githubHash}},
+	}
+
+	if len(cycle.Images) > 0 {
+		plan.Checks = append(plan.Checks, "consumer-smoke")
+	}
+
+	for _, name := range cycle.Images {
+		plan.Images[name] = store.seedImage(t, name)
 	}
 
 	raw, err := json.Marshal(plan)
@@ -120,10 +141,7 @@ func sealedCycle(t *testing.T) (Cycle, string) {
 		t.Fatal(err)
 	}
 
-	cycle := Cycle{Store: store, Owner: checkBot, Files: []string{cycleFile},
-		Commit: merge, Tree: githubTree, Environment: checkEnv}
-
-	return cycle, transport.seed(t, planRepo, recordType, "", raw)
+	return store.seed(t, planRepo, recordType, "", raw)
 }
 
 func cycleCommit(sha string) githubExchange {

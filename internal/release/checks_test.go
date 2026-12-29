@@ -139,6 +139,11 @@ func TestCheckStatus(t *testing.T) {
 		t.Fatal("accepted another author or stale success")
 	}
 
+	pending.Context = strings.ToUpper(checkContext)
+	if trustedValidation([]checkStatus{pending, success}) {
+		t.Fatal("reused a stale success after the same check restarted with different casing")
+	}
+
 	t.Setenv(checkOwner, "")
 
 	if trustedValidation([]checkStatus{success}) {
