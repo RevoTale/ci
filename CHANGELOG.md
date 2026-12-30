@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.10](https://github.com/RevoTale/ci/releases/tag/v0.1.10)
+
+- fix(ci): verify the release base and reuse tested PR trees [[#21](https://github.com/RevoTale/ci/pull/21)]
+- feat(ci): promote tested artifacts from the release PR merge [[#20](https://github.com/RevoTale/ci/pull/20)]
+- docs(ci): guide contributors through CI changes and release retries [[#18](https://github.com/RevoTale/ci/pull/18)]
+
 ## [0.1.9](https://github.com/RevoTale/ci/releases/tag/v0.1.9) - 2026-11-14
 
 ### ❤️ Thanks to all contributors! ❤️
