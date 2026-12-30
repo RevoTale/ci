@@ -30,11 +30,13 @@ Forks must rename a branch called `next-release/main` before opening a PR. A man
 
 - Require PRs, an up-to-date base and `ci/ready` from GitHub Actions on `main`. Require approval of untrusted runs. Reserve release branch writes and `v*` creation for the publisher. Block branch deletion, force-push, tag updates and tag deletion in separate rules without exceptions.
 - Restrict **uci-main** to branch `main`, **uci-smoke** to branch `next-release/main` with manual approval, and **uci-publish** to tags `v*`.
-- Grant this repository Actions **Write** on GHCR `ci/base` and `ci/buildx`. Allow creation under `ghcr.io/revotale/ci-candidates`. Only trusted maintainers may write workflows. [Package access](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility) applies to a repository. Forks of a public project may read its packages. Keep sensitive data out of these candidates.
+- Grant this repository Actions **Write** on GHCR `ci/base` and `ci/buildx`. Allow creation under `ghcr.io/revotale/ci-candidates`. Only trusted maintainers may write workflows. [Package access](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility) applies to a repository.
+- Anyone can read this project's candidate images, checks and manifests. Keep secrets out of them. Use the [released images](../README.md#shared-components) in other projects. Woodpecker projects use [private candidate storage](release.md#registry-settings).
 - Disable the old publisher. Set the repository variable `UCI_RELEASES=enabled` last. No standing credentials are needed for the default mode.
 
 ## Retry
 
+- **Record success failed on main** — check Actions access to `ci-candidates/uci/checks` on HTTP 403. Choose **Re-run failed jobs** on the same push. Confirm **Record success** and **main** pass. Never overwrite a conflicting record.
 - **Draft out of date** — use the latest main run. If the push ran before the draft existed, open the draft and rerun the release branch push.
 - **Build or smoke failed** — choose **Re-run all jobs** on that push. Verified images skip both Buildx targets. Approve the new attempt after checking the digests.
 - **Tag missing** — rerun the main push for the release merge. Use its verified SHA even if main has advanced.
