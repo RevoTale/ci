@@ -37,7 +37,7 @@ jobs:
       - name: Verify the Woodpecker bootstrap
         run: |
           task uci:bootstrap
-          echo 'add3ca8f385f28fee1b22f3e850f0910fdde74b6b086c7ffedfa0f13c4cd74a5  .uci/uci' | sha256sum --check -
+          echo '5a9069e959ba54e3376f189db53f3f14bb22d73f854471f2f19e5dbf98c7ae2d  .uci/uci' | sha256sum --check -
           .uci/uci help
       - uses: ./.github/actions/bootstrap
       - name: Require a configured protected push

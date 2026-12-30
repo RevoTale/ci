@@ -212,17 +212,53 @@ func TestRejectUnmergedOrForeignPR(t *testing.T) {
 	}
 }
 
+func TestCandidateUsesLiveBase(t *testing.T) {
+	t.Parallel()
+
+	// GitHub kept the original base.sha on #19 after the release branch advanced.
+	pull := strings.Replace(githubPullJSON, later, merge, 1)
+	client := githubFixture(t,
+		githubGet("/pulls", "["+pull+`,"state":"open"}]`),
+		prepareHead(testBase, later),
+		githubGet("/compare/"+later+"..."+head, `{"status":"ahead","merge_base_commit":{"sha":"`+later+`"}}`),
+		cycleCommit(head),
+	)
+
+	got, err := client.Candidate(t.Context(), head)
+
+	want := Source{Repo: testRepo, Base: testBase, Number: 15, HeadSHA: head, Tree: githubTree}
+	if err != nil || got != want {
+		t.Fatalf("candidate = %+v, %v, want %+v", got, err, want)
+	}
+}
+
+func TestCandidateRejectsSupersededHead(t *testing.T) {
+	t.Parallel()
+
+	client := githubFixture(t, githubGet("/pulls", "["+githubPullJSON+`,"state":"open"}]`))
+	if _, err := client.Candidate(t.Context(), merge); !errors.Is(err, errUnverified) {
+		t.Fatalf("accepted a different PR head: %v", err)
+	}
+}
+
 func TestCandidateRejectsStaleBase(t *testing.T) {
 	t.Parallel()
 
-	client := githubFixture(t,
-		githubGet("/pulls", "["+githubPullJSON+`,"state":"open"}]`),
-		githubGet("/git/ref/heads/main", `{"ref":"refs/heads/main","object":{"type":"commit","sha":"`+later+`"}}`),
-		githubGet("/compare/"+later+"..."+head, `{"status":"diverged"}`),
-	)
+	for _, comparison := range []string{
+		`{"status":"diverged"}`,
+		`{"status":"behind"}`,
+		`{"status":"identical","merge_base_commit":{"sha":"` + later + `"}}`,
+		`{"status":"ahead","merge_base_commit":{"sha":"` + merge + `"}}`,
+	} {
+		client := githubFixture(t,
+			githubGet("/pulls", "["+githubPullJSON+`,"state":"open"}]`),
+			prepareHead(testBase, later),
+			githubGet("/compare/"+later+"..."+head, comparison),
+		)
 
-	if _, err := client.Candidate(t.Context(), head); !errors.Is(err, errUnverified) {
-		t.Fatalf("accepted a stale candidate: %v", err)
+		if _, err := client.Candidate(t.Context(), head); !errors.Is(err, errUnverified) {
+			t.Errorf("accepted stale candidate for %s: %v", comparison, err)
+		}
 	}
 }
 

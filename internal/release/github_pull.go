@@ -128,7 +128,9 @@ func (g *GitHub) containsBase(ctx context.Context, pull githubPull) error {
 		return err
 	}
 
-	if pull.Base.SHA != base || comparison.Status != "ahead" || comparison.Merge.SHA != base {
+	// A long-lived release PR can report an older base.sha after its head updates.
+	// Compare the exact candidate against the live branch tip instead.
+	if comparison.Status != "ahead" || comparison.Merge.SHA != base {
 		return errUnverified
 	}
 
