@@ -28,7 +28,7 @@ woodpecker-cli --disable-update-check exec \
   --env CI_REPO=RevoTale/ci --env CI_REPO_NAME=ci --env CI_REPO_OWNER=RevoTale \
   --pipeline-event pull_request \
   --commit-sha "$(git rev-parse HEAD)" \
-  --plugins-privileged ghcr.io/revotale/ci/buildx:v0.1.8@sha256:bbd7e0a849e2e87c6e1bbecc6f8caf7fae0849b84b7e6abab34af07f9b1657b9 \
+  --plugins-privileged ghcr.io/revotale/ci/buildx:v0.1.10@sha256:79da3bc39df77fa08f9a6ad66b9580c10ad52047bf248478af07772dcac817be \
   examples/woodpecker-release/.woodpecker
 ```
 

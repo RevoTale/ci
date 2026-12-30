@@ -27,4 +27,5 @@ steps:
     pull: false
     depends_on: [build-consumer]
     commands:
+      - /usr/local/bin/uci help
       - task test:integration

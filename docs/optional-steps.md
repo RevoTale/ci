@@ -40,7 +40,7 @@ Add this step to the selected workflow and provision any services it needs:
 
 ```yaml
   - name: integration
-    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    image: ghcr.io/revotale/ci/base:v0.1.10@sha256:c44a329a80dda8246f6cd723fc3bdcf04de72f38643ef456da574a6b54f6a1e8
     depends_on: []
     commands: [task test:integration]
 ```

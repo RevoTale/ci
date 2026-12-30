@@ -20,20 +20,20 @@ when:
 
 steps:
   - name: lint
-    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    image: ghcr.io/revotale/ci/base:v0.1.10@sha256:c44a329a80dda8246f6cd723fc3bdcf04de72f38643ef456da574a6b54f6a1e8
     depends_on: []
     commands:
       - task lint
 
   - name: unit
-    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    image: ghcr.io/revotale/ci/base:v0.1.10@sha256:c44a329a80dda8246f6cd723fc3bdcf04de72f38643ef456da574a6b54f6a1e8
     depends_on: []
     commands:
       - task test:unit
 
   # Tests the complete runtime through the Dockerfile's artifact-test target.
   - name: test-image
-    image: ghcr.io/revotale/ci/buildx:v0.1.8@sha256:bbd7e0a849e2e87c6e1bbecc6f8caf7fae0849b84b7e6abab34af07f9b1657b9
+    image: ghcr.io/revotale/ci/buildx:v0.1.10@sha256:79da3bc39df77fa08f9a6ad66b9580c10ad52047bf248478af07772dcac817be
     depends_on: [lint, unit]
     when: [*pr-and-manual]
     settings:
@@ -45,7 +45,7 @@ steps:
 
   # Reuses matching runtime layers from test-image; test layers are not published.
   - name: build-image
-    image: ghcr.io/revotale/ci/buildx:v0.1.8@sha256:bbd7e0a849e2e87c6e1bbecc6f8caf7fae0849b84b7e6abab34af07f9b1657b9
+    image: ghcr.io/revotale/ci/buildx:v0.1.10@sha256:79da3bc39df77fa08f9a6ad66b9580c10ad52047bf248478af07772dcac817be
     depends_on: [test-image]
     when: [*pr-and-manual]
     settings:

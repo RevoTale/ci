@@ -54,12 +54,12 @@ when:
 
 steps:
   - name: lint
-    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    image: ghcr.io/revotale/ci/base:v0.1.10@sha256:c44a329a80dda8246f6cd723fc3bdcf04de72f38643ef456da574a6b54f6a1e8
     depends_on: []
     commands: [task lint]
 
   - name: unit
-    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    image: ghcr.io/revotale/ci/base:v0.1.10@sha256:c44a329a80dda8246f6cd723fc3bdcf04de72f38643ef456da574a6b54f6a1e8
     depends_on: []
     commands: [task test:unit]
 ```
@@ -89,9 +89,7 @@ By default, release images support Linux ARM64 and AMD64. For a service that run
 
 In the [full Woodpecker example](examples/woodpecker-release/.woodpecker/), [`ci/ready`](docs/readiness.md#required-merge-check) waits for both native image builds on ordinary PRs and for the tested candidate on release PRs. AI review is separate.
 
-The pinned v0.1.8 base has no `uci` command. Keep your current publisher until
-a release containing UCI passes smoke and you complete [operator setup](docs/release.md#operator-setup).
-See [what to copy and adapt](docs/release.md#consumer-setup).
+[v0.1.10](https://github.com/RevoTale/ci/releases/tag/v0.1.10) includes `uci` in the base image. Follow [consumer setup](docs/release.md#consumer-setup) and [operator setup](docs/release.md#operator-setup) before switching publishers.
 
 [Real Dockerfile](images/go-task/Dockerfile) ·
 [Why tests live in Dockerfile targets](ARTIFACT_TESTING.md) ·
@@ -101,7 +99,7 @@ See [what to copy and adapt](docs/release.md#consumer-setup).
 
 | Component | When to use it |
 | --- | --- |
-| `ghcr.io/revotale/ci/base` | Run Go and Task commands on Debian Trixie. |
+| `ghcr.io/revotale/ci/base` | Run Go, Task and UCI on Debian Trixie. |
 | `ghcr.io/revotale/ci/buildx` | Build a Docker image and publish it with the project’s name, purpose, authors and license. |
 
 Both images support Linux ARM64 and AMD64.

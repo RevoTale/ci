@@ -7,7 +7,7 @@ Use this guide to release your project. [GitHub Actions builds and publishes Rev
 For checks alone, pick [Docker](../examples/woodpecker.yaml) or [files](../examples/task-workflow.yaml). The [full release example](../examples/woodpecker-release/.woodpecker/) ships a base image and a privileged Buildx plugin.
 
 1. **Copy the eight YAML files** into `.woodpecker/` or adapt existing jobs in place. Preserve the triggers and [two final workflows](readiness.md#required-merge-check).
-2. **Pin a verified release** with `uci` in the base and, for Docker, `uci_image` support in the wrapper. The example [bootstraps](#first-release) because v0.1.8 lacks UCI. Remove `bootstrap`, `verify-bootstrap` and the `install-uci` anchors and calls. In `candidate-pending`, replace `depends_on: [verify-bootstrap]` with `depends_on: []`. Replace `/tmp/uci` with `/usr/local/bin/uci`.
+2. **Keep both image pins.** The base supplies `/usr/local/bin/uci`. For Docker builds, add the exact `buildx` reference from [image.yaml](../examples/woodpecker-release/.woodpecker/image.yaml), including tag and index digest, to `WOODPECKER_PLUGINS_PRIVILEGED` on the Woodpecker server. Keep the builder isolated.
 3. **Configure [`.uci.json`](../.uci.json).** Set [images and platforms](#image-platforms), [files](#files) and a distinct `environment` for your Woodpecker runner and toolchain. Use your own runner labels and [registry settings](#registry-settings).
 4. **Adapt checks.** In `validate.yaml`, lint `.woodpecker/` and replace the example fixtures with your project checks. Keep lint and unit tests. Set the image matrix, Dockerfiles and [required labels](../README.md#required-docker-settings). In `candidate.yaml`, replace the two consumer steps with a smoke test of your staged images before sealing.
 5. **Verify before switching.** Complete [operator setup](#operator-setup) and [readiness checks](readiness.md). Disable the previous publisher before enabling release writes.
@@ -87,20 +87,13 @@ Before merge, check the version and compare the [live run with GitHub](readiness
 - On a hit the pinned RevoTale wrapper checks mandatory metadata and skips the two Buildx actions. The plugin steps still start. Staging rechecks the protected record and digest. Smoke runs against the staged images.
 - A registry error, missing proof, changed digest or missing sealed image stops the pipeline. Keep records for the lifetime of the corresponding candidate. An interrupted build with no staged tag can run again.
 
-| Retry after switching both pins | Product Buildx calls | Smoke fixture builds |
+| Retry | Product Buildx calls | Smoke fixture builds |
 | --- | ---: | ---: |
 | One of two images staged | 2 | 1 |
 | Smoke failed after both images staged | 0 | 1 |
 | Publication failed | 0 | 0 |
 
-### First release
-
-The [Woodpecker example](../examples/woodpecker-release/.woodpecker/) uses this repository’s source and the verified v0.1.8 images. That wrapper enforces the four required labels but can repeat Buildx on a candidate restart. Staging keeps the original verified digest. With a released UCI base, start at step 3.
-
-1. A credential-free step runs `task uci:bootstrap` on Linux ARM64. It builds the controller with Go 1.27.5 and prints its SHA-256. The pinned v0.1.8 base downloads this toolchain through the Go module proxy. Keep checksum verification enabled.
-2. Each protected step copies the controller to its own `/tmp/uci`. The checksum in the reviewed workflow must match before it runs. If the controller changes, rebuild from a clean checkout and update every `install-uci` anchor in the same PR. Never copy a checksum from an untrusted run.
-3. After a successful release, allowlist the verified Buildx tag and index digest. Pin both new images in all workflows. Replace bootstrap and checksum commands with direct calls to `/usr/local/bin/uci` from the pinned base. Keep `uci_image` on both candidate targets and update [the environment](../.uci.json).
-4. Let the first candidate with the new pins pass, then restart that same protected push. Both product steps should log `Reusing verified candidate` with their original digests. Only the smoke fixture should invoke Buildx.
+After updating the pins, run a candidate and restart the same protected push. Both image targets should log `Reusing verified candidate` with their original digests. Only the smoke fixture should invoke Buildx.
 
 ### Approve the candidate builder
 
@@ -193,8 +186,6 @@ Use distinct filenames even after lowercasing. A missing file before sealing rep
 
 For mixed releases, run `restore` and `files` in the smoke workspace before `seal`. Run `retire` once for the combined manifest.
 
-## Historical verification
+## Verify your setup
 
-[Release v0.1.8](https://github.com/RevoTale/ci/releases/tag/v0.1.8) supplied the example pins for ARM64 and AMD64. [Tag pipeline #79](https://ci.revotale.com/repos/4/pipeline/79) published both images. Smoke failed because the server had not allowed the new wrapper. After updating the allowlist, [server smoke #87](https://ci.revotale.com/repos/4/pipeline/87) passed without rebuilding the release.
-
-Those runs predate UCI. Use [local checks](local-verification.md) and [server readiness](readiness.md) to verify your own setup.
+The [v0.1.10 candidate](https://github.com/RevoTale/ci/actions/runs/52859104813) passed Woodpecker smoke on GitHub Actions. [Publication](https://github.com/RevoTale/ci/actions/runs/52861050571) preserved both image digests. Run [local checks](local-verification.md) and [verify your server](readiness.md) before switching your project.

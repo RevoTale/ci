@@ -22,7 +22,7 @@ jobs:
   validate:
     if: &ordinary github.head_ref != 'next-release/main'
     runs-on: ubuntu-24.04-arm
-    container: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    container: ghcr.io/revotale/ci/base:v0.1.10@sha256:c44a329a80dda8246f6cd723fc3bdcf04de72f38643ef456da574a6b54f6a1e8
     outputs:
       tree: ${{ steps.checkout-tree.outputs.tree }}
     steps:
@@ -40,11 +40,6 @@ jobs:
           task fmt
           task fix
           git diff --exit-code -- '*.go'
-      - name: Verify the Woodpecker bootstrap
-        run: |
-          task uci:bootstrap
-          echo '985dd7d493b69950d76893a80a1d21248d90786ba47acf080f60492326e18b72  .uci/uci' | sha256sum --check -
-          .uci/uci help
       - uses: ./.github/actions/bootstrap
       - name: Require a configured protected push
         if: github.event_name == 'push'
@@ -79,7 +74,7 @@ jobs:
     name: ${{ matrix.check }}
     if: github.event_name != 'push' && github.head_ref != 'next-release/main'
     runs-on: ubuntu-24.04-arm
-    container: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    container: ghcr.io/revotale/ci/base:v0.1.10@sha256:c44a329a80dda8246f6cd723fc3bdcf04de72f38643ef456da574a6b54f6a1e8
     strategy:
       fail-fast: false
       matrix:
@@ -133,7 +128,7 @@ jobs:
     if: github.event_name == 'push'
     needs: [validate, woodpecker]
     runs-on: ubuntu-24.04-arm
-    container: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    container: ghcr.io/revotale/ci/base:v0.1.10@sha256:c44a329a80dda8246f6cd723fc3bdcf04de72f38643ef456da574a6b54f6a1e8
     permissions:
       contents: read
       actions: read
