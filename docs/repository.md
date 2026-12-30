@@ -13,7 +13,7 @@ Release PR merge    → verify the approved tree, manifest and exact merge SHA
 vX.Y.Z              → copy by digest → check public pulls → GitHub Release
 ```
 
-A PR tests GitHub’s merge checkout with read-only permissions. The final `ci/ready` step records the PR number, base commit and tested Git tree. On merge, UCI reuses lint and unit only when the run, jobs and trees match. Missing or conflicting evidence runs both checks again.
+A PR tests GitHub’s merge checkout with read-only permissions. The final `ci/ready` step records the PR number, base commit and tested Git tree. On merge, UCI reuses PR checks only when the run, jobs and trees match. Otherwise it runs each check missing from the protected cache.
 
 Forks must rename a branch called `next-release/main` before opening a PR. A manual **CI** run checks the selected ref. Only protected pushes can prepare candidates. An AI review is optional.
 
@@ -42,4 +42,4 @@ Forks must rename a branch called `next-release/main` before opening a PR. A man
 
 Keep the GHCR candidates for retries. This workflow has no deletion step. The [Woodpecker retention policy](release.md#operator-setup) needs a registry with separate tag permissions.
 
-A changed tree, including `CHANGELOG.md`, invalidates check reuse. Update [the environment](../.uci.json) when external inputs change. Rebuild the controller on Linux ARM64 with the [pinned flags](../.github/actions/bootstrap/action.yml) and review the [checksum](../.github/actions/bootstrap/controller.sha256). For the first release, also update the matching `task uci:bootstrap` hashes.
+A changed tree, including `CHANGELOG.md`, invalidates check reuse. Update [the environment](../.uci.json) when external inputs change. Rebuild the controller on Linux ARM64 with the [pinned flags](../.github/actions/bootstrap/action.yml) and review the [checksum](../.github/actions/bootstrap/controller.sha256).

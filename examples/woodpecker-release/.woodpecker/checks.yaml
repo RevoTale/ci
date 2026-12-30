@@ -15,39 +15,27 @@ concurrency:
   group: uci-check-${CHECK}-${CI_COMMIT_SHA}
   limit: 1
 
-variables:
-  - &install-uci >-
-    install -m 0500 .uci/uci /tmp/uci &&
-    echo '985dd7d493b69950d76893a80a1d21248d90786ba47acf080f60492326e18b72  /tmp/uci' | sha256sum --check -
-
 steps:
-  - name: bootstrap
-    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
-    commands: [task uci:bootstrap]
-
   - name: plan
-    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    image: ghcr.io/revotale/ci/base:v0.1.10@sha256:c44a329a80dda8246f6cd723fc3bdcf04de72f38643ef456da574a6b54f6a1e8
     environment:
       UCI_TOKEN: {from_secret: uci_read_token}
       UCI_STORE: "${UCI_REGISTRY}/${CI_REPO,,}"
       UCI_STORE_USERNAME: {from_secret: uci_reader_username}
       UCI_STORE_PASSWORD: {from_secret: uci_reader_password}
     commands:
-      - *install-uci
-      - /tmp/uci plan ${CHECK}
+      - /usr/local/bin/uci plan ${CHECK}
 
   - name: check
-    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    image: ghcr.io/revotale/ci/base:v0.1.10@sha256:c44a329a80dda8246f6cd723fc3bdcf04de72f38643ef456da574a6b54f6a1e8
     commands:
-      - *install-uci
-      - /tmp/uci check ${CHECK}
+      - /usr/local/bin/uci check ${CHECK}
 
   - name: record
-    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    image: ghcr.io/revotale/ci/base:v0.1.10@sha256:c44a329a80dda8246f6cd723fc3bdcf04de72f38643ef456da574a6b54f6a1e8
     environment:
       UCI_STORE: "${UCI_REGISTRY}/${CI_REPO,,}"
       UCI_STORE_USERNAME: {from_secret: uci_store_username}
       UCI_STORE_PASSWORD: {from_secret: uci_store_password}
     commands:
-      - *install-uci
-      - /tmp/uci record ${CHECK}
+      - /usr/local/bin/uci record ${CHECK}
