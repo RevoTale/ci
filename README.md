@@ -1,22 +1,46 @@
 # RevoTale CI
 
-Run your project’s checks in Woodpecker and publish its artifacts when you tag a release. Choose a workflow below and keep its YAML in your repository.
+Use these images and workflows in your Woodpecker repository. Start with PR checks. Add UCI when you want to approve tested artifacts and publish them without rebuilding.
+
+[GitHub Actions builds and releases RevoTale/ci itself](docs/repository.md). Woodpecker projects choose their own [candidate and release registries](docs/release.md#registry-settings).
 
 [Migrate a repository](docs/migrate.md) ·
 [Dependency updates](docs/integrate-dependency-updates.md) ·
-[Release flow](docs/release.md) ·
+[Woodpecker release flow](docs/release.md) ·
+[Readiness checklist](docs/readiness.md) ·
 [Releases](https://github.com/RevoTale/ci/releases)
 
 ## Choose a workflow
 
-| Project output | Starting point |
-| --- | --- |
-| Checks only | [Minimal start](#minimal-start) |
-| Docker images | [Docker workflow](examples/woodpecker.yaml) |
-| Binaries, archives or other files | [Task workflow](examples/task-workflow.yaml) |
+1. Start with `task lint` and `task test:unit`. **Both are required.**
+2. Pick one row below. Keep the workflow in your repository.
+3. Open a PR. Verify `lint` and `unit` in Woodpecker. For standalone checks, require the workflow status in GitHub.
 
-Each starting point includes lint and unit tests. For both images and files,
-[share validation](docs/optional-steps.md#keep-checks-in-one-place).
+| What you ship | Start here | Required for that output |
+| --- | --- | --- |
+| No artifact | [Minimal start](#minimal-start) | Just the two checks |
+| Docker image | [Buildx example](examples/woodpecker.yaml) | Dockerfile targets `artifact-test` and `release`, plus the four fields below |
+| Binary or archive | [Task example](examples/task-workflow.yaml) | `task build` then `task test:artifact` on the same files |
+| Both | [Shared validation](docs/optional-steps.md#keep-checks-in-one-place) | Run both artifact paths after one set of checks |
+
+**Optional** — service tests, additional test platforms, persistent cache and Updatecli. Keep existing project checks. Image releases also require a consumer smoke test before merging the release PR.
+
+These standalone examples run lint and unit on PRs, manual runs and default-branch pushes.
+Only PRs and manual runs build and test artifacts. The examples never publish.
+
+### Required Docker settings
+
+Use the pinned RevoTale Buildx plugin for each Docker build. Fill in the real values for your project.
+
+```yaml
+settings:
+  title: payments
+  description: Processes payment notifications
+  authors: RevoTale
+  licenses: MIT
+```
+
+The wrapper rejects missing or blank fields. UCI checks these OCI labels on every selected platform before and after publication. [Extra labels](tests/consumer/smoke.yaml) are optional.
 
 ## Minimal start
 
@@ -27,8 +51,6 @@ when:
   - event: [pull_request, manual]
   - event: push
     branch: ${CI_REPO_DEFAULT_BRANCH}
-  - event: tag
-    ref: refs/tags/v*
 
 steps:
   - name: lint
@@ -44,39 +66,36 @@ steps:
 
 Open a pull request. In Woodpecker, look for two parallel steps, `lint` and `unit`. Open a failed step to see the output of its Task command.
 
+**Optional AI review.** Run the reviewer in a separate Woodpecker workflow or GitHub Action. Make its status required in GitHub only if it should block merging. UCI needs no reviewer or review token.
+
 If your tasks need extra tools or services, choose a [check environment](docs/check-environments.md).
 Add [optional steps](docs/optional-steps.md) for capabilities the project uses.
 
-## How the Docker workflow runs
+## Optional Docker releases with UCI
 
 ```mermaid
 flowchart TD
-    A["PR · main push · manual · v* tag"] --> L["task lint"]
-    A --> U["task test:unit"]
-    L --> T["artifact-test target · native platform"]
-    U --> T
-    T --> E{"Event"}
-    E -->|"PR / push / manual"| B["Build release target · native platform"]
-    E -->|"v* tag"| P["Build and publish · ARM64 + AMD64"]
+    A["Allow the PR run in Woodpecker"] --> B["Validate, then build on the isolated host"]
+    B -->|ci/ready| C["Merge to main"]
+    C --> D["Update one release PR"]
+    D --> E["Test natively, stage selected platforms"]
+    E --> F["Consumer smoke and manifest digest"]
+    F -->|ci/ready| G["Merge release PR"]
+    G --> H["Tag the GitHub merge SHA"]
+    H --> I["Copy by digest, verify, publish GitHub Release"]
 ```
 
-Checks use the builder's native platform. Only release publication builds
-ARM64 and AMD64. Additional check platforms are an explicit project choice.
-See [optional steps](docs/optional-steps.md) for integration tests and
-the Task workflow.
+By default, release images support Linux ARM64 and AMD64. For a service that runs only on AMD64, [set `imagePlatform` once](docs/release.md#image-platforms) to skip the ARM64 build.
 
-Working-branch pushes do not duplicate PR checks. Each release tag runs
-its own checks before publishing. Other tags are ignored.
+In the [full Woodpecker example](examples/woodpecker-release/.woodpecker/), [`ci/ready`](docs/readiness.md#required-merge-check) waits for both native image builds on ordinary PRs and for the tested candidate on release PRs. AI review is separate.
 
-Artifact checks run during the Dockerfile build. Both targets share
-the runtime stage; matching layers are reused through Buildx cache.
-
-Cache is shared between steps in one workflow. Persistent and
-cross-project caching require separate configuration.
+The pinned v0.1.8 base has no `uci` command. Keep your current publisher until
+a release containing UCI passes smoke and you complete [operator setup](docs/release.md#operator-setup).
+See [what to copy and adapt](docs/release.md#consumer-setup).
 
 [Real Dockerfile](images/go-task/Dockerfile) ·
 [Why tests live in Dockerfile targets](ARTIFACT_TESTING.md) ·
-[Multiple images with a matrix](.woodpecker/image.yaml)
+[Multiple images with a matrix](examples/woodpecker-release/.woodpecker/image.yaml)
 
 ## Shared components
 
@@ -85,25 +104,14 @@ cross-project caching require separate configuration.
 | `ghcr.io/revotale/ci/base` | Run Go and Task commands on Debian Trixie. |
 | `ghcr.io/revotale/ci/buildx` | Build a Docker image and publish it with the project’s name, purpose, authors and license. |
 
-Both images support ARM64 and AMD64.
+Both images support Linux ARM64 and AMD64.
 
 ## Agent and credentials
 
-Use a dedicated CI machine and require approval for untrusted PRs.
-Allow the exact Buildx image used by the workflow: our wrapper needs
-the same builder privileges as the official plugin.
-
-| Secret | Used for | Allowed events |
-| --- | --- | --- |
-| `registry_username`, `registry_password` | Publishing images | `tag` |
-| `forge_token` | Release PRs and forge releases | Default-branch `push` |
-
-Registry credentials need push access. Forge credentials need repository
-contents and pull-request write access. Do not expose them to PR checks.
-
-In RevoTale/ci itself, merging a release PR triggers the tag and forge release after main checks pass.
-The tag pipeline publishes artifacts and verifies them for consumers.
-See [release flow](docs/release.md).
+Keep builder privileges on an isolated machine. Require approval for untrusted
+code before execution. PRs have no registry or publication credentials. See
+[the required server controls and secrets](docs/release.md#operator-setup)
+before enabling privileged builds or releases.
 
 ## Dependency updates
 
@@ -139,11 +147,12 @@ exactly which steps change.
 | --- | --- |
 | Checks in a consumer repository | Start with [examples](examples/) and the [migration guide](docs/migrate.md). Each consumer owns its workflow YAML. |
 | Tools shipped in the CI images | See the [Dockerfiles](images/) and [Task version](images/go-task/go.mod). For required labels, see the [Buildx wrapper](internal/buildx/) and its tests. |
-| How this repository builds and publishes | Read the [workflows](.woodpecker/) and the [release and retry procedure](docs/release.md). |
+| Woodpecker release workflows | Follow the [example](docs/release.md#flow) from PR through [retry](docs/release.md#retry). |
+| How this repository builds and publishes | Read [GitHub Actions and release recovery](docs/repository.md). |
 | A CI rule | Read [why we chose it](DECISIONS.md). Check where it applies in the code, workflow or server settings. |
 
 Read [AGENTS.md](AGENTS.md) and [DECISIONS.md](DECISIONS.md) before proposing changes.
-To verify workflow changes without the server, use [local Woodpecker execution](docs/local-verification.md).
+[Run the Woodpecker example locally](docs/local-verification.md) without a server.
 
 Build shared functionality here. Propose extraction into
 [woodpecker-toolkit](https://github.com/RevoTale/woodpecker-toolkit)

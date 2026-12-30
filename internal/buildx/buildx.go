@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	upstream "codeberg.org/woodpecker-plugins/plugin-docker-buildx/plugin"
+	"github.com/RevoTale/ci/internal/candidate"
 	"github.com/joho/godotenv"
 	"github.com/urfave/cli/v3"
 )
@@ -30,11 +31,47 @@ type wrapper struct {
 
 // Run validates OCI metadata and runs the official Buildx implementation.
 func Run() {
+	// Decide before loading plugin env files. A version file cannot opt in to reuse.
+	digest, err := reuseDigest()
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	if err := loadPluginEnvironment(); err != nil {
 		log.Fatal(err)
 	}
 
-	newWrapper().upstream.Run()
+	adapter := newWrapper()
+	adapter.guard(digest)
+	adapter.upstream.Run()
+}
+
+func reuseDigest() (string, error) {
+	image := os.Getenv("PLUGIN_UCI_IMAGE")
+	if image == "" || os.Getenv("CI_PIPELINE_EVENT") != "push" {
+		return "", nil
+	}
+
+	digest, err := candidate.Read(image)
+	if err != nil {
+		return "", fmt.Errorf("check candidate build decision: %w", err)
+	}
+
+	return digest, nil
+}
+
+// Keep upstream argument parsing and mandatory labels even on a cache hit.
+// Replace only the action which would start the daemon and call Buildx.
+func (adapter *wrapper) guard(digest string) {
+	if digest == "" {
+		return
+	}
+
+	adapter.upstream.App.Action = func(_ context.Context, _ *cli.Command) error {
+		log.Printf("Reusing verified candidate %s", digest)
+
+		return nil
+	}
 }
 
 func newWrapper() *wrapper {

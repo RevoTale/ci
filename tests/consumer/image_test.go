@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/RevoTale/ci/internal/release"
 )
 
 type descriptor struct {
@@ -68,7 +70,7 @@ func TestPublishedWrapperProvenance(t *testing.T) {
 
 	for name, value := range map[string]string{
 		"revision": os.Getenv("CI_COMMIT_SHA"),
-		"version":  strings.TrimPrefix(os.Getenv("CI_COMMIT_TAG"), "v"),
+		"version":  expectedVersion(t),
 	} {
 		if value == "" {
 			t.Fatalf("missing expected %s; run the smoke workflow with commit and tag metadata", name)
@@ -78,6 +80,26 @@ func TestPublishedWrapperProvenance(t *testing.T) {
 			t.Errorf("label %s = %q, want %q", name, got, value)
 		}
 	}
+}
+
+func expectedVersion(t *testing.T) string {
+	t.Helper()
+
+	if tag := os.Getenv("CI_COMMIT_TAG"); tag != "" {
+		return strings.TrimPrefix(tag, "v")
+	}
+
+	data, err := os.ReadFile("../../CHANGELOG.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	version, err := release.Version(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return strings.TrimPrefix(version, "v")
 }
 
 func nativeImageLabels(t *testing.T, root *os.Root) map[string]string {

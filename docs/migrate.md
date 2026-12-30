@@ -10,15 +10,31 @@ Start with the target repository URL. Prepare a migration PR in that repository.
 | Existing job and trigger | Woodpecker step, command and trigger | Verification |
 | --- | --- | --- |
 | Unit tests on PRs | `unit` runs `task test:unit` on PRs | Link both runs for the same commit |
+| Default-branch push | `lint` and `unit` only in the standalone examples | Confirm neither artifact path runs |
 
-**Before switching**, list settings outside Git that still need action: Woodpecker activation, required status checks, untrusted PR approval, scheduled jobs and secret names with allowed events. Keep publish credentials out of PR checks. Switch required checks after the replacement passes. Hand each artifact or deployment to one publisher before retiring its old workflow.
+## Before adopting UCI
+
+For releases, adapt the [full Woodpecker example](../examples/woodpecker-release/.woodpecker/) using [consumer setup](release.md#consumer-setup). Skip this section if you only need checks.
+
+Check compatibility before replacing your publisher. UCI requires GitHub
+and stable `vX.Y.Z` tags. For images, [choose Linux AMD64, ARM64 or both](release.md#image-platforms).
+Changing the YAML tag filter alone cannot change the accepted version format.
+
+For an existing release, `CHANGELOG.md` must start with `# Changelog` and its
+first level-two heading must link the version, e.g. `## [1.2.3](url)`.
+The matching lightweight tag `v1.2.3` must be on the default branch's first-parent history.
+With no `v` tags, UCI can create the changelog for the first release.
+
+## Switch over
+
+**Before switching**, list settings outside Git that still need action: Woodpecker activation, required status checks, untrusted PR approval, scheduled jobs and secret names with allowed events. Keep publish credentials out of PR checks. For promotion, configure [candidate storage and branch protection](release.md#operator-setup). Switch required checks after the replacement passes. Hand each artifact or deployment to one publisher before retiring its old workflow.
 
 For Buildx, add the exact image reference used by the workflow, including its
 version and digest, to the server's privileged-plugin allowlist. A bare tag entry
 does not authorize a different digest-pinned reference. Keep repository-wide
 privileged-step and host-volume permissions disabled.
 
-Use a release whose published consumer smoke passed. A GitHub release or an
+Use a release with a successful consumer smoke and verified published digests. A GitHub release or an
 existing registry tag alone does not establish this. Local verification can
-prepare the migration while the server is unavailable; it does not verify the
-server allowlist, secrets or publication.
+prepare the migration while the server is unavailable. Verify the allowlist,
+secrets and publication on the server.

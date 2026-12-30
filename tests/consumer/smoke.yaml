@@ -2,13 +2,11 @@ when:
   - event: tag
     ref: refs/tags/v*
 
-depends_on: [image]
-
 steps:
-  # Exercise this release through the normal consumer plugin interface.
+  # PRs use local images. Release smoke supplies the private digests from the snapshot.
   - name: build-consumer
-    image: "ghcr.io/revotale/ci/buildx:${CI_COMMIT_TAG}"
-    pull: true
+    image: "${SMOKE_BUILDX:-ghcr.io/revotale/ci/buildx:v0.0.0-local}"
+    pull: false
     depends_on: []
     settings:
       context: tests/consumer
@@ -25,8 +23,8 @@ steps:
 
   # Inspect exported metadata without loading an image or publishing a fixture.
   - name: inspect-consumer
-    image: "ghcr.io/revotale/ci/base:${CI_COMMIT_TAG}"
-    pull: true
+    image: "${SMOKE_BASE:-ghcr.io/revotale/ci/base:v0.0.0-local}"
+    pull: false
     depends_on: [build-consumer]
     commands:
       - task test:integration

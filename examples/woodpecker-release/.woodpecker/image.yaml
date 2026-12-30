@@ -1,0 +1,104 @@
+depends_on: [validate, {name: checks, optional: true}]
+
+labels:
+  platform: linux/arm64
+
+matrix:
+  include:
+    - BUILD_CONTEXT: .
+      DOCKERFILE: images/buildx/Dockerfile
+      IMAGE_NAME: buildx
+      IMAGE_DESCRIPTION: Docker Buildx plugin with required RevoTale metadata
+    - BUILD_CONTEXT: .
+      DOCKERFILE: images/go-task/Dockerfile
+      IMAGE_NAME: base
+      IMAGE_DESCRIPTION: Go and Task on Debian Trixie
+
+variables:
+  - &install-uci >-
+    install -m 0500 .uci/uci /tmp/uci &&
+    echo 'add3ca8f385f28fee1b22f3e850f0910fdde74b6b086c7ffedfa0f13c4cd74a5  /tmp/uci' | sha256sum --check -
+
+  - &pr
+    event: pull_request
+    evaluate: 'CI_COMMIT_SOURCE_BRANCH != "next-release/" + CI_REPO_DEFAULT_BRANCH'
+
+  - &manual
+    event: manual
+
+  - &candidate
+    event: push
+    branch: next-release/${CI_REPO_DEFAULT_BRANCH}
+
+  - &build-settings
+    context: ${BUILD_CONTEXT}
+    dockerfile: ${DOCKERFILE}
+    dry_run: true
+    title: ${CI_REPO_NAME}
+    description: ${IMAGE_DESCRIPTION}
+    authors: Liakhovskyi Vladyslav
+    licenses: MIT
+
+when: [*pr, *manual, *candidate]
+
+concurrency:
+  group: uci-image-${IMAGE_NAME}-${CI_COMMIT_SHA}
+  limit: 1
+
+steps:
+  - name: bootstrap
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    when: [*candidate]
+    commands: [task uci:bootstrap]
+
+  - name: preflight
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    when: [*candidate]
+    environment:
+      UCI_TOKEN: {from_secret: uci_read_token}
+      UCI_STORE: "${UCI_REGISTRY}/${CI_REPO,,}"
+      UCI_STORE_USERNAME: {from_secret: uci_reader_username}
+      UCI_STORE_PASSWORD: {from_secret: uci_reader_password}
+    commands:
+      - *install-uci
+      - /tmp/uci preflight ${IMAGE_NAME}
+
+  - name: test-image
+    image: ghcr.io/revotale/ci/buildx:v0.1.8@sha256:bbd7e0a849e2e87c6e1bbecc6f8caf7fae0849b84b7e6abab34af07f9b1657b9
+    settings:
+      <<: *build-settings
+      uci_image: ${IMAGE_NAME}
+      target: artifact-test
+      cache_to: type=local,dest=.build-cache,mode=max
+
+  - name: build-image
+    image: ghcr.io/revotale/ci/buildx:v0.1.8@sha256:bbd7e0a849e2e87c6e1bbecc6f8caf7fae0849b84b7e6abab34af07f9b1657b9
+    when: [*pr, *manual]
+    settings:
+      <<: *build-settings
+      target: release
+      cache_from: 'type=local\,src=.build-cache'
+
+  - name: candidate-image
+    image: ghcr.io/revotale/ci/buildx:v0.1.8@sha256:bbd7e0a849e2e87c6e1bbecc6f8caf7fae0849b84b7e6abab34af07f9b1657b9
+    when: [*candidate]
+    settings:
+      <<: *build-settings
+      target: release
+      uci_image: ${IMAGE_NAME}
+      env_file: .uci/version.env
+      cache_from: 'type=local\,src=.build-cache'
+      output: type=oci,tar=false,dest=.uci/layout
+
+  # Buildx has no registry credentials. Copy only from the exported OCI layout.
+  - name: stage
+    image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    when: [*candidate]
+    environment:
+      UCI_TOKEN: {from_secret: uci_read_token}
+      UCI_STORE: "${UCI_REGISTRY}/${CI_REPO,,}"
+      UCI_STORE_USERNAME: {from_secret: uci_store_username}
+      UCI_STORE_PASSWORD: {from_secret: uci_store_password}
+    commands:
+      - *install-uci
+      - /tmp/uci stage ${IMAGE_NAME}

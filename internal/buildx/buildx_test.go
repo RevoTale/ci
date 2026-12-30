@@ -10,6 +10,7 @@ import (
 )
 
 const testLicense = "MIT"
+const pluginName = "buildx"
 
 func TestMissingRequiredMetadata(t *testing.T) {
 	t.Parallel()
@@ -94,7 +95,7 @@ func parseMetadata(t *testing.T, args []string) ([]string, error) {
 
 	adapter.upstream.App.Action = acceptMetadata
 
-	err := adapter.upstream.App.Run(t.Context(), append([]string{"buildx"}, args...))
+	err := adapter.upstream.App.Run(t.Context(), append([]string{pluginName}, args...))
 	if err != nil {
 		return nil, fmt.Errorf("parse metadata: %w", err)
 	}
@@ -114,7 +115,7 @@ func TestMetadataFromEnvironment(t *testing.T) {
 	adapter := newWrapper()
 
 	adapter.upstream.App.Action = acceptMetadata
-	if err := adapter.upstream.App.Run(t.Context(), []string{"buildx"}); err != nil {
+	if err := adapter.upstream.App.Run(t.Context(), []string{pluginName}); err != nil {
 		t.Fatal(err)
 	}
 

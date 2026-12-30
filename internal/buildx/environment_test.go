@@ -4,9 +4,39 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestCandidateBuildPlatforms(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "version.env")
+	t.Setenv("PLUGIN_ENV_FILE", file)
+	t.Setenv("PLUGIN_PLATFORMS", "")
+
+	for _, want := range [][]string{{"linux/amd64"}, {"linux/arm64"}, {"linux/arm64", "linux/amd64"}} {
+		data := "PLUGIN_PLATFORMS=" + strings.Join(want, ",") + "\n"
+		if err := os.WriteFile(file, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := loadPluginEnvironment(); err != nil {
+			t.Fatal(err)
+		}
+
+		adapter := newWrapper()
+		adapter.upstream.App.Action = acceptMetadata
+
+		args := append([]string{pluginName}, metadataArgs("candidate")...)
+		if err := adapter.upstream.App.Run(t.Context(), args); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := adapter.upstream.Settings.Build.Platforms; !slices.Equal(got, want) {
+			t.Fatalf("Buildx received %q, want %q", got, want)
+		}
+	}
+}
 
 func TestPluginEnvironmentFile(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "plugin.env")
