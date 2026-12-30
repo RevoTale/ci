@@ -8,6 +8,8 @@ import (
 	"testing"
 )
 
+const testGitTrees = "/git/trees"
+
 func TestVersion(t *testing.T) {
 	t.Parallel()
 
@@ -123,7 +125,7 @@ func TestPrepareRetryKeepsMatchingCommit(t *testing.T) {
 		prepareHead(branch, head),
 		githubGet("/compare/"+later+"..."+head, `{"status":"ahead","files":[{"filename":"CHANGELOG.md"}]}`),
 		githubGet("/git/commits/"+later, mainCommit),
-		githubExchange{http.MethodPost, "/git/trees", `{"sha":"` + githubTree + `"}`},
+		githubExchange{http.MethodPost, testGitTrees, `{"sha":"` + githubTree + `"}`},
 		githubGet("/git/commits/"+head, same),
 		githubGet("/pulls", "["+strings.ReplaceAll(githubClosed, head, merge)+"]"), prepareHead(testBase, later),
 		githubGet("/pulls", "["+githubPullJSON+`,"state":"open"}]`), prepareHead(branch, head),
@@ -148,7 +150,7 @@ func TestClosedReleaseCannotPassItsStatusToAnotherPR(t *testing.T) {
 	client := githubFixture(t,
 		githubGet("/compare/"+later+"..."+head, `{"status":"ahead","files":[{"filename":"CHANGELOG.md"}]}`),
 		cycleCommit(later),
-		githubExchange{http.MethodPost, "/git/trees", `{"sha":"` + githubTree + `"}`},
+		githubExchange{http.MethodPost, testGitTrees, `{"sha":"` + githubTree + `"}`},
 		githubGet("/git/commits/"+head, `{"tree":{"sha":"`+githubTree+`"},"parents":[{"sha":"`+later+`"}]}`),
 		githubGet("/pulls", "["+closed+"]"),
 	)

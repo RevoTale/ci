@@ -8,9 +8,27 @@ For checks alone, pick [Docker](../examples/woodpecker.yaml) or [files](../examp
 
 1. **Copy the eight YAML files** into `.woodpecker/` or adapt existing jobs in place. Preserve the triggers and [two final workflows](readiness.md#required-merge-check).
 2. **Pin a verified release** with `uci` in the base and, for Docker, `uci_image` support in the wrapper. The example [bootstraps](#first-release) because v0.1.8 lacks UCI. Remove `bootstrap`, `verify-bootstrap` and the `install-uci` anchors and calls. In `candidate-pending`, replace `depends_on: [verify-bootstrap]` with `depends_on: []`. Replace `/tmp/uci` with `/usr/local/bin/uci`.
-3. **Configure [`.uci.json`](../.uci.json).** Set [images and platforms](#image-platforms), [files](#files) and a distinct `environment` for your Woodpecker runner and toolchain. Use your own runner labels and project paths in `UCI_STORE` and `UCI_PUBLIC`.
+3. **Configure [`.uci.json`](../.uci.json).** Set [images and platforms](#image-platforms), [files](#files) and a distinct `environment` for your Woodpecker runner and toolchain. Use your own runner labels and [registry settings](#registry-settings).
 4. **Adapt checks.** In `validate.yaml`, lint `.woodpecker/` and replace the example fixtures with your project checks. Keep lint and unit tests. Set the image matrix, Dockerfiles and [required labels](../README.md#required-docker-settings). In `candidate.yaml`, replace the two consumer steps with a smoke test of your staged images before sealing.
 5. **Verify before switching.** Complete [operator setup](#operator-setup) and [readiness checks](readiness.md). Disable the previous publisher before enabling release writes.
+
+## Registry settings
+
+For checks alone, skip this section. For releases, set these non-secret values before [Woodpecker evaluates the YAML](https://woodpecker-ci.org/docs/usage/environment). Use the server’s `WOODPECKER_ENVIRONMENT` for shared defaults. Keep [credentials](#operator-setup) in Woodpecker secrets.
+
+| Variable | Required | Example |
+| --- | --- | --- |
+| `UCI_REGISTRY` | Yes, private OCI storage | `cache.example:5443/staging` |
+| `UCI_PUBLIC_REGISTRY` | Optional for images, defaults to `ghcr.io` | `images.example/releases` |
+
+Supply a host with an optional port and path. Omit the scheme and trailing slash. The example appends the lowercase repository name using `${CI_REPO,,}`. For `RevoTale/Ship-It` the defaults give these paths.
+
+```text
+UCI_STORE   cache.example:5443/staging/revotale/ship-it
+UCI_PUBLIC  ghcr.io/revotale/ship-it
+```
+
+If your destination uses a different namespace, set the full `UCI_PUBLIC` in [release.yaml](../examples/woodpecker-release/.woodpecker/release.yaml). Keep the two prefixes separate. Use the same `UCI_STORE` for every protected step in one project.
 
 ## Flow
 
@@ -89,7 +107,7 @@ The [Woodpecker example](../examples/woodpecker-release/.woodpecker/) uses this 
 This extra approval applies when shipping the privileged Buildx plugin itself. An ordinary application uses the already approved, digest-pinned plugin.
 
 1. Hold the protected `next-release/main` push for approval. Check the bot branch, exact head SHA and workflow. Ensure only the staging service can create the immutable candidate tag.
-2. On the Woodpecker server, allow the exact private reference `<UCI_REGISTRY>/revotale/ci/buildx:candidate-<full-head-SHA>` in `WOODPECKER_PLUGINS_PRIVILEGED`. Apply the server configuration. Keep execution on the isolated builder. Never allow the whole repository without a tag.
+2. On the Woodpecker server, allow the exact private reference `<UCI_REGISTRY>/<owner>/<repo>/buildx:candidate-<full-head-SHA>` in `WOODPECKER_PLUGINS_PRIVILEGED`. Apply the server configuration. Keep execution on the isolated builder. Never allow the whole repository without a tag.
 3. [Approve the blocked push](https://github.com/woodpecker-ci/woodpecker/blob/v3.21.0/server/pipeline/approve.go#L38-L54). If the original run already failed at smoke, verify the staged digest, then [restart that push](https://github.com/woodpecker-ci/woodpecker/blob/v3.21.0/server/pipeline/restart.go#L39-L96). A new manual event cannot seal a candidate.
 4. Verify `uci/candidate` for this revision. Remove the temporary entry when the run finishes. Repeat for a new SHA or a smoke retry.
 
@@ -102,7 +120,7 @@ Complete these steps **before enabling release writes**. The repository cannot g
 - In GitHub, require PRs into main and checks against the current base. Reserve `next-release/main` for the project’s release writer. Reject forks using that name. Only the publisher can create stable tags. Deny moving or deleting them.
 - **Optional review.** Configure a separate reviewer workflow in the repository. GitHub can require its status. The reviewer owns any override and must report success before a required check clears. A successful review grants no builder privileges.
 - Set `UCI_CANDIDATE_OWNER` to the GitHub login posting `uci/candidate` and `UCI_WOODPECKER_OWNER` to the login posting Woodpecker statuses. Supply both non-secret logins to `uci main` and `uci publish`. Configure [`ci/ready`](readiness.md#required-merge-check) for the consumer repository. Keep the default names for validation and candidate statuses. Only `UCI_STATUS_OWNER` opts into PR reuse. Wait for the new candidate before merging a legacy release PR.
-- Set the non-secret `UCI_REGISTRY` at [workflow evaluation](https://woodpecker-ci.org/docs/usage/environment), e.g. `registry.example/team` without a scheme or trailing slash. Append your project path for `UCI_STORE`, e.g. `registry.example/team/payments`. For images, set a different destination prefix in `UCI_PUBLIC`, e.g. `ghcr.io/team/payments`. Both require credentials. Require TLS and one writer per namespace. Deny overwrites. Never allow removal of a published tag. No registry implementation is required by name.
+- Set the [registry prefixes](#registry-settings). Both require credentials and TLS. Use one writer per namespace, deny overwrites and prevent removal of published tags.
 - Protect [secrets](https://woodpecker-ci.org/docs/usage/security-boundaries) by event **and** trusted ref and configuration. Event-only restrictions allow other pushes to request the same secrets in their own YAML. Restrict pushers or enforce this at the server. Never approve arbitrary workflows with these credentials.
 
 | Secret | Where used |

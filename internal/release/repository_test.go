@@ -37,8 +37,32 @@ func TestRepositoryRejectsUntrustedEvents(t *testing.T) {
 		repositoryEvent(t, repoReleaseRef, actionsFile)
 		t.Setenv(key, value)
 
-		if err := RunRepository(t.Context(), []string{pendingStep}); !errors.Is(err, errStep) {
-			t.Fatalf("accepted %s=%q: %v", key, value, err)
+		if (&GitHub{Repo: actionsRepo, Base: actionsBase}).repositoryPush() {
+			t.Fatalf("accepted %s=%q", key, value)
+		}
+	}
+}
+
+func TestRecoveryRequiresProtectedTag(t *testing.T) {
+	t.Setenv("GITHUB_ACTIONS", "true")
+
+	client := &GitHub{Repo: actionsRepo, Base: actionsBase}
+
+	for _, test := range []struct{ ref, file string }{
+		{repoMainRef, actionsFile}, {repoReleaseRef, actionsFile}, {repoTagRef, publishFile},
+		{repoTagRef, actionsFile}, {"refs/tags/latest", publishFile}, {"refs/heads/v0.1.9", publishFile},
+	} {
+		repositoryEvent(t, test.ref, test.file)
+		t.Setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+
+		if client.repositoryPush() != (test.ref == repoTagRef && test.file == publishFile) {
+			t.Fatalf("incorrect dispatch decision for %s %s", test.ref, test.file)
+		}
+
+		t.Setenv("GITHUB_REF_PROTECTED", "false")
+
+		if client.repositoryPush() {
+			t.Fatal("allowed recovery on an unprotected ref")
 		}
 	}
 }
@@ -76,6 +100,7 @@ func TestRepositoryPushMapping(t *testing.T) {
 	for _, test := range []struct{ ref, file, allow, deny string }{
 		{repoTagRef, publishFile, publishStep, mainStep}, {repoReleaseRef, actionsFile, sealStep, publishStep},
 		{repoMainRef, actionsFile, mainStep, sealStep},
+		{repoReleaseRef, actionsFile, sealStep, "propose"}, {repoTagRef, publishFile, publishStep, "propose"},
 	} {
 		repositoryEvent(t, test.ref, test.file)
 

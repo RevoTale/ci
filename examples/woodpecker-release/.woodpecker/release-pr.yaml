@@ -4,7 +4,7 @@ labels:
 variables:
   - &install-uci >-
     install -m 0500 .uci/uci /tmp/uci &&
-    echo '6938994d11cfcedd7e46b2503fe7985d52d4040416b21963ceeef93b0f58efbb  /tmp/uci' | sha256sum --check -
+    echo 'add3ca8f385f28fee1b22f3e850f0910fdde74b6b086c7ffedfa0f13c4cd74a5  /tmp/uci' | sha256sum --check -
 
 when:
   - event: push
@@ -26,7 +26,7 @@ steps:
     image: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
     environment:
       UCI_TOKEN: {from_secret: forge_token}
-      UCI_STORE: "${UCI_REGISTRY}/revotale/ci"
+      UCI_STORE: "${UCI_REGISTRY}/${CI_REPO,,}"
       UCI_STORE_USERNAME: {from_secret: uci_reader_username}
       UCI_STORE_PASSWORD: {from_secret: uci_reader_password}
     commands:

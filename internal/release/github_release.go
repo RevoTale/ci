@@ -170,7 +170,9 @@ func (r githubRelease) hasNewerStable(other githubRelease) bool {
 func (g *GitHub) draft(ctx context.Context, tag, sha, notes string) (githubRelease, error) {
 	var release githubRelease
 
-	payload := map[string]any{"tag_name": tag, "target_commitish": sha, "name": tag, "body": notes, "draft": true}
+	payload := map[string]any{"tag_name": tag, "name": tag, "body": notes, "draft": true}
+	g.targetRelease(payload, sha)
+
 	if err := g.Do(ctx, http.MethodPost, "/releases", payload, &release); err != nil {
 		return githubRelease{}, err
 	}
@@ -307,12 +309,20 @@ func (asset githubAsset) verify(name, hash string) error {
 	return nil
 }
 
+// Actions can only publish an existing protected tag. Resubmitting an old
+// target SHA after workflows change can require unavailable workflow permissions.
+func (g *GitHub) targetRelease(payload map[string]any, sha string) {
+	if !g.actions {
+		payload["target_commitish"] = sha
+	}
+}
+
 func (g *GitHub) publish(ctx context.Context, release githubRelease, sha string) error {
 	var result githubRelease
 
-	payload := map[string]any{
-		"draft": false, "target_commitish": sha, "make_latest": strconv.FormatBool(release.makeLatest),
-	}
+	payload := map[string]any{"draft": false, "make_latest": strconv.FormatBool(release.makeLatest)}
+	g.targetRelease(payload, sha)
+
 	if err := g.Do(ctx, http.MethodPatch, release.path(), payload, &result); err != nil {
 		return err
 	}

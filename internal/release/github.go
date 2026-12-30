@@ -25,6 +25,7 @@ var (
 // GitHub scopes every request to a single repository.
 type GitHub struct {
 	transport         http.RoundTripper
+	proposal          io.Writer
 	Repo, Base, Token string
 	actions           bool
 }

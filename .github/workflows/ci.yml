@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+env:
+  UCI_STORE: ghcr.io/revotale/ci-candidates
+
 # Never discard a pending main push, candidate or tag. PRs have independent VMs.
 concurrency:
   group: ${{ github.event_name == 'push' && 'uci-release' || github.run_id }}
@@ -17,7 +20,7 @@ concurrency:
 
 jobs:
   validate:
-    if: github.head_ref != 'next-release/main'
+    if: &ordinary github.head_ref != 'next-release/main'
     runs-on: ubuntu-24.04-arm
     container: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
     steps:
@@ -34,7 +37,7 @@ jobs:
       - name: Verify the Woodpecker bootstrap
         run: |
           task uci:bootstrap
-          echo '6938994d11cfcedd7e46b2503fe7985d52d4040416b21963ceeef93b0f58efbb  .uci/uci' | sha256sum --check -
+          echo 'add3ca8f385f28fee1b22f3e850f0910fdde74b6b086c7ffedfa0f13c4cd74a5  .uci/uci' | sha256sum --check -
           .uci/uci help
       - uses: ./.github/actions/bootstrap
       - name: Require a configured protected push
@@ -44,7 +47,7 @@ jobs:
         run: test "$ENABLED" = true
 
   woodpecker:
-    if: github.head_ref != 'next-release/main'
+    if: *ordinary
     runs-on: ubuntu-24.04-arm
     steps:
       - *checkout
@@ -123,13 +126,13 @@ jobs:
   protected-checks:
     if: github.event_name == 'push'
     needs: [validate, woodpecker]
-    environment: uci-checks
     runs-on: ubuntu-24.04-arm
     container: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
-    permissions: &read
+    permissions:
       contents: read
       actions: read
       pull-requests: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -139,19 +142,14 @@ jobs:
       - uses: ./.github/actions/bootstrap
       - run: git config --system --add safe.directory "$GITHUB_WORKSPACE"
       - name: Look up a verified result
-        env: &reader
+        env: &store
           UCI_TOKEN: ${{ github.token }}
-          UCI_STORE: ${{ vars.UCI_STORE }}
-          UCI_STORE_USERNAME: ${{ secrets.UCI_READER_USERNAME }}
-          UCI_STORE_PASSWORD: ${{ secrets.UCI_READER_PASSWORD }}
+          UCI_STORE_USERNAME: ${{ github.actor }}
+          UCI_STORE_PASSWORD: ${{ github.token }}
         run: .uci/ci-release plan ${{ matrix.check }}
       - run: .uci/ci-release check ${{ matrix.check }}
       - name: Record success
-        env: &writer
-          UCI_TOKEN: ${{ github.token }}
-          UCI_STORE: ${{ vars.UCI_STORE }}
-          UCI_STORE_USERNAME: ${{ secrets.UCI_STORE_USERNAME }}
-          UCI_STORE_PASSWORD: ${{ secrets.UCI_STORE_PASSWORD }}
+        env: *store
         run: |
           sha256sum --check .github/actions/bootstrap/controller.sha256
           .uci/ci-release record ${{ matrix.check }}
@@ -161,35 +159,35 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-24.04-arm
     environment: uci-main
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+      packages: read
     steps:
       - *checkout
       - uses: ./.github/actions/bootstrap
+      - name: Prepare the exact ref for the maintainer
+        if: vars.UCI_AUTOMATIC_REFS != 'true'
+        env: *store
+        shell: bash
+        run: .uci/ci-release propose | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Update the release PR or tag its verified merge
+        if: vars.UCI_AUTOMATIC_REFS == 'true'
         env:
           UCI_TOKEN: ${{ secrets.UCI_FORGE_TOKEN }}
-          UCI_CANDIDATE_OWNER: ${{ vars.UCI_CANDIDATE_OWNER }}
-          UCI_STORE: ${{ vars.UCI_STORE }}
-          UCI_STORE_USERNAME: ${{ secrets.UCI_READER_USERNAME }}
-          UCI_STORE_PASSWORD: ${{ secrets.UCI_READER_PASSWORD }}
+          UCI_STORE_USERNAME: ${{ github.actor }}
+          UCI_STORE_PASSWORD: ${{ github.token }}
         run: .uci/ci-release main
 
-  pending:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/next-release/main'
-    needs: validate
-    runs-on: ubuntu-24.04-arm
-    environment: uci-candidate
-    steps:
-      - *checkout
-      - uses: ./.github/actions/bootstrap
-      - run: .uci/ci-release pending
-        env:
-          UCI_TOKEN: ${{ secrets.UCI_STATUS_TOKEN }}
-
   stage:
-    needs: [pending, protected-checks]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/next-release/main'
+    needs: protected-checks
     runs-on: ubuntu-24.04-arm
-    environment: uci-candidate
-    permissions: *read
+    permissions: &candidate
+      contents: read
+      pull-requests: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -201,7 +199,7 @@ jobs:
       - uses: ./.github/actions/bootstrap
       - name: Verify existing candidate before starting BuildKit
         id: plan
-        env: *reader
+        env: *store
         run: |
           .uci/ci-release preflight ${{ matrix.image }}
           cat .uci/version.env >> "$GITHUB_OUTPUT"
@@ -218,7 +216,7 @@ jobs:
           version: ${{ steps.plan.outputs.CI_COMMIT_TAG }}
           platforms: ${{ steps.plan.outputs.PLUGIN_PLATFORMS }}
       - name: Stage the OCI layout or verify reuse
-        env: *writer
+        env: *store
         run: |
           sha256sum --check .github/actions/bootstrap/controller.sha256
           .uci/ci-release stage ${{ matrix.image }}
@@ -226,7 +224,9 @@ jobs:
   snapshot:
     needs: stage
     runs-on: ubuntu-24.04-arm
-    environment: uci-candidate
+    permissions: &pull
+      contents: read
+      packages: read
     outputs:
       images: ${{ steps.snapshot.outputs.images }}
       version: ${{ steps.snapshot.outputs.CI_COMMIT_TAG }}
@@ -235,7 +235,7 @@ jobs:
       - uses: ./.github/actions/bootstrap
       - name: Resolve the candidate once
         id: snapshot
-        env: *reader
+        env: *store
         run: |
           .uci/ci-release snapshot
           cat .uci/version.env >> "$GITHUB_OUTPUT"
@@ -247,23 +247,23 @@ jobs:
     needs: snapshot
     runs-on: ubuntu-24.04-arm
     environment: uci-smoke
+    permissions: *pull
     steps:
       - *checkout
       - *cli
       - name: Pull only the selected digests and sign out before smoke
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/pull
-          STORE: ${{ vars.UCI_STORE }}
-          USERNAME: ${{ secrets.UCI_READER_USERNAME }}
-          PASSWORD: ${{ secrets.UCI_READER_PASSWORD }}
-          BASE: ${{ vars.UCI_STORE }}/base@${{ fromJSON(needs.snapshot.outputs.images).base }}
-          BUILDX: ${{ vars.UCI_STORE }}/buildx@${{ fromJSON(needs.snapshot.outputs.images).buildx }}
+          USERNAME: ${{ github.actor }}
+          PASSWORD: ${{ github.token }}
+          BASE: ${{ env.UCI_STORE }}/base@${{ fromJSON(needs.snapshot.outputs.images).base }}
+          BUILDX: ${{ env.UCI_STORE }}/buildx@${{ fromJSON(needs.snapshot.outputs.images).buildx }}
           VERSION: ${{ needs.snapshot.outputs.version }}
         run: |
-          printf '%s' "$PASSWORD" | docker login "${STORE%%/*}" --username "$USERNAME" --password-stdin
+          printf '%s' "$PASSWORD" | docker login "${UCI_STORE%%/*}" --username "$USERNAME" --password-stdin
           docker pull "$BASE"
           docker pull "$BUILDX"
-          docker logout "${STORE%%/*}"
+          docker logout "${UCI_STORE%%/*}"
           printf 'SMOKE_BASE=%s\nSMOKE_BUILDX=%s\nSMOKE_VERSION=%s\n' "$BASE" "$BUILDX" "$VERSION" >> "$GITHUB_ENV"
       - *smoke
 
@@ -271,50 +271,42 @@ jobs:
     needs: [snapshot, candidate-smoke]
     outputs:
       attempt: ${{ steps.approved.outputs.attempt }}
+      digest: ${{ steps.approved.outputs.digest }}
     runs-on: ubuntu-24.04-arm
-    environment: uci-candidate
-    permissions: *read
+    permissions: *candidate
     steps:
       - *checkout
       - uses: ./.github/actions/bootstrap
-      - name: Verify the tested digests against the store and seal
+      - name: Record the tested digests
+        id: approved
         env:
           IMAGES: ${{ needs.snapshot.outputs.images }}
-          UCI_TOKEN: ${{ secrets.UCI_STATUS_TOKEN }}
-          UCI_STORE: ${{ vars.UCI_STORE }}
-          UCI_STORE_USERNAME: ${{ secrets.UCI_STORE_USERNAME }}
-          UCI_STORE_PASSWORD: ${{ secrets.UCI_STORE_PASSWORD }}
+          UCI_TOKEN: ${{ github.token }}
+          UCI_STORE_USERNAME: ${{ github.actor }}
+          UCI_STORE_PASSWORD: ${{ github.token }}
         run: |
           printf '%s\n' "$IMAGES" > .uci/images.json
-          .uci/ci-release seal
-      - name: Retire superseded candidates
-        env:
-          UCI_TOKEN: ${{ github.token }}
-          UCI_STORE: ${{ vars.UCI_STORE }}
-          UCI_STORE_USERNAME: ${{ secrets.UCI_ARCHIVE_USERNAME }}
-          UCI_STORE_PASSWORD: ${{ secrets.UCI_ARCHIVE_PASSWORD }}
-        run: .uci/ci-release retire
-      - name: Bind the approval to this attempt
-        id: approved
-        run: printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-      - if: failure()
-        env:
-          UCI_TOKEN: ${{ secrets.UCI_STATUS_TOKEN }}
-        run: .uci/ci-release failure
+          .uci/ci-release seal >> "$GITHUB_OUTPUT"
 
   # Skipped jobs can satisfy required checks. Reserve this name only for the
   # active path and run the final decision even after an upstream failure.
+  # A fork using the reserved branch fails here because validation did not run.
   ready:
     name: >-
-      ${{ (github.event_name == 'pull_request' && github.head_ref != 'next-release/main' ||
+      ${{ (github.event_name == 'pull_request' &&
+      (github.head_ref != 'next-release/main' || github.event.pull_request.head.repo.full_name != github.repository) ||
       github.event_name == 'push' && github.ref == 'refs/heads/next-release/main')
       && 'ci/ready' || 'Run result' }}
-    if: always() && github.head_ref != 'next-release/main'
-    needs: [validate, woodpecker, checks, pr-smoke, protected-checks, pending, stage, snapshot, candidate-smoke, seal, main]
+    if: >-
+      always() && (github.head_ref != 'next-release/main' ||
+      github.event.pull_request.head.repo.full_name != github.repository)
+    needs: [validate, woodpecker, checks, pr-smoke, protected-checks, stage, snapshot, candidate-smoke, seal, main]
     runs-on: ubuntu-24.04-arm
     permissions: {}
     steps:
-      - name: Require every job on the selected path
+      - name: >-
+          ${{ needs.seal.outputs.digest && format('Approved manifest {0}', needs.seal.outputs.digest) ||
+          format('Check results for {0}', github.sha) }}
         env:
           PASSED: >-
             ${{ needs.validate.result == 'success' && needs.woodpecker.result == 'success' && (
@@ -322,8 +314,9 @@ jobs:
                 needs.checks.result == 'success' && needs.pr-smoke.result == 'success') ||
               (github.event_name == 'push' && needs.protected-checks.result == 'success' && (
                 (github.ref == 'refs/heads/main' && needs.main.result == 'success') ||
-                (github.ref == 'refs/heads/next-release/main' && needs.pending.result == 'success' &&
+                (github.ref == 'refs/heads/next-release/main' &&
                   needs.stage.result == 'success' && needs.snapshot.result == 'success' &&
                   needs.candidate-smoke.result == 'success' &&
-                  needs.seal.result == 'success' && needs.seal.outputs.attempt == github.run_attempt)))) }}
+                  needs.seal.result == 'success' && needs.seal.outputs.digest != '' &&
+                  needs.seal.outputs.attempt == github.run_attempt)))) }}
         run: test "$PASSED" = true

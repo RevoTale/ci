@@ -40,34 +40,41 @@ type Merge struct {
 
 // EnsureTag uses the trusted candidate and the original push, even on retry.
 func (m Merge) EnsureTag(ctx context.Context, tags Tags, approved Source, push, tag string) error {
+	missing, err := m.missingTag(ctx, tags, approved, push, tag)
+	if err != nil || !missing {
+		return err
+	}
+
+	// A timeout or a racing creator can leave the correct ref in place.
+	createErr := tags.Create(ctx, tag, m.SHA)
+
+	missing, err = m.missingTag(ctx, tags, approved, push, tag)
+	if err != nil || missing {
+		return fmt.Errorf("verify tag %s: %w", tag, errors.Join(errConflict, createErr, err))
+	}
+
+	return nil
+}
+
+func (m Merge) missingTag(ctx context.Context, tags Tags, approved Source, push, tag string) (bool, error) {
 	if !ValidTag(tag) {
-		return errInput
+		return false, errInput
 	}
 
 	if !m.matches(approved, push) {
-		return errUnverified
+		return false, errUnverified
 	}
 
 	current, err := tags.Lookup(ctx, tag)
 	if err != nil {
-		return fmt.Errorf("read tag %s: %w", tag, err)
+		return false, fmt.Errorf("read tag %s: %w", tag, err)
 	}
 
-	if current == "" {
-		// A timeout or a racing creator can leave the correct ref in place.
-		createErr := tags.Create(ctx, tag, m.SHA)
-
-		current, err = tags.Lookup(ctx, tag)
-		if err != nil || current == "" {
-			return fmt.Errorf("verify tag %s: %w", tag, errors.Join(errConflict, createErr, err))
-		}
+	if current != "" && current != m.SHA {
+		return false, fmt.Errorf("%w: %s resolves to %s, expected %s", errConflict, tag, current, m.SHA)
 	}
 
-	if current != m.SHA {
-		return fmt.Errorf("%w: %s resolves to %s, expected %s", errConflict, tag, current, m.SHA)
-	}
-
-	return nil
+	return current == "", nil
 }
 
 func (m Merge) matches(approved Source, push string) bool {

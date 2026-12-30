@@ -26,7 +26,7 @@ func (g *GitHub) actionsPR(ctx context.Context, pull githubPull) bool {
 	}
 
 	for _, job := range []string{checkLint, checkUnit, actionsReady} {
-		if !passedBeforeMerge(jobs, run, job, run.Started, pull.MergedAt) {
+		if passedBeforeMerge(jobs, run, job, pull.MergedAt) == nil {
 			return false
 		}
 	}

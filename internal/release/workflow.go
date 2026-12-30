@@ -96,6 +96,11 @@ func runProtected(ctx context.Context, args []string, forge *GitHub) error {
 		return err
 	}
 
+	if forge.actions && step == mainStep {
+		// This repository already has a changelog on every protected ref.
+		step = publishStep
+	}
+
 	if err = verifyNotes(ctx, step); err != nil {
 		return err
 	}

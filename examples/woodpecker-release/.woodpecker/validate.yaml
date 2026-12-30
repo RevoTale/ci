@@ -1,7 +1,7 @@
 variables:
   - &install-uci >-
     install -m 0500 .uci/uci /tmp/uci &&
-    echo '6938994d11cfcedd7e46b2503fe7985d52d4040416b21963ceeef93b0f58efbb  /tmp/uci' | sha256sum --check -
+    echo 'add3ca8f385f28fee1b22f3e850f0910fdde74b6b086c7ffedfa0f13c4cd74a5  /tmp/uci' | sha256sum --check -
 
   - &direct
     event: [pull_request, manual]
@@ -34,7 +34,7 @@ steps:
       - >-
         woodpecker-cli --disable-update-check lint --strict
         --plugins-privileged=ghcr.io/revotale/ci/buildx
-        --plugins-privileged=${UCI_REGISTRY:-registry.invalid}/revotale/ci/buildx
+        --plugins-privileged=${UCI_REGISTRY=registry.invalid}/${CI_REPO,,}/buildx
         examples/woodpecker-release/.woodpecker
       - >-
         woodpecker-cli --disable-update-check lint --strict

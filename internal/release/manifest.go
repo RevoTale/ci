@@ -141,6 +141,10 @@ func (c Cycle) Main(ctx context.Context) error {
 		return err
 	}
 
+	if c.Forge.proposal != nil {
+		return c.Forge.proposeTag(ctx, pull, plan.Source, c.Commit, plan.Version)
+	}
+
 	return pull.EnsureTag(ctx, c.Forge, plan.Source, c.Commit, plan.Version)
 }
 
@@ -233,6 +237,10 @@ func (c Cycle) save(ctx context.Context, plan Manifest) (string, error) {
 	hash, err := c.Store.Put(ctx, planRepo, candidatePrefix+c.Commit, raw)
 	if err != nil {
 		return "", err
+	}
+
+	if c.Forge.actions {
+		return hash, writeApproval(os.Stdout, hash)
 	}
 
 	return hash, c.report(ctx, successState, hash)
@@ -349,8 +357,8 @@ func (c Cycle) collectArtifacts(ctx context.Context, plan *Manifest) error {
 }
 
 func (c Cycle) report(ctx context.Context, state, description string) error {
-	target, valid := c.Forge.statusTarget()
-	if !valid || (state == successState && !validDigest(description)) {
+	target := os.Getenv("CI_PIPELINE_URL") + "/" + os.Getenv("CI_WORKFLOW_NUMBER")
+	if c.Forge.actions || !trustedTarget(target) || (state == successState && !validDigest(description)) {
 		return errPlan
 	}
 

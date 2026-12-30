@@ -337,7 +337,7 @@ func (g *GitHub) updateBranch(ctx context.Context, plan proposal, old string) (s
 		}
 	}
 
-	return g.writeBranch(ctx, plan, tree, parents, old)
+	return g.releaseCommit(ctx, plan, tree, parents)
 }
 
 // Commit statuses survive closing a PR, but the sealed manifest belongs to its
@@ -357,8 +357,8 @@ func (g *GitHub) checkDraftHead(ctx context.Context, tip string) error {
 	return nil
 }
 
-func (g *GitHub) writeBranch(
-	ctx context.Context, plan proposal, tree string, parents []string, old string,
+func (g *GitHub) releaseCommit(
+	ctx context.Context, plan proposal, tree string, parents []string,
 ) (string, error) {
 	payload := map[string]any{"message": releaseTitle + plan.tag[1:], "tree": tree, "parents": parents}
 
@@ -372,14 +372,10 @@ func (g *GitHub) writeBranch(
 		return "", errHistory
 	}
 
-	if err := g.checkTip(ctx, g.Base, plan.base); err != nil {
-		return "", err
-	}
-
-	return g.advance(ctx, old, result.SHA)
+	return result.SHA, nil
 }
 
-func (g *GitHub) advance(ctx context.Context, old, target string) (string, error) {
+func (g *GitHub) advance(ctx context.Context, old, target string) error {
 	branch := g.releaseBranch()
 	method, path := http.MethodPatch, "/git/refs/heads/"+branch
 	request := map[string]any{keySHA: target, "force": false}
@@ -390,10 +386,10 @@ func (g *GitHub) advance(ctx context.Context, old, target string) (string, error
 	}
 
 	if err := g.Do(ctx, method, path, request, nil); err != nil {
-		return "", fmt.Errorf("advance release branch: %w", err)
+		return fmt.Errorf("advance release branch: %w", err)
 	}
 
-	return target, nil
+	return nil
 }
 
 func (g *GitHub) openDraft(ctx context.Context, plan proposal, tip string) error {
@@ -452,6 +448,24 @@ func (g *GitHub) Prepare(ctx context.Context, sha string) error {
 
 	if err := g.checkTip(ctx, g.Base, sha); err != nil {
 		return err
+	}
+
+	return g.publishDraft(ctx, plan, old, tip)
+}
+
+func (g *GitHub) publishDraft(ctx context.Context, plan proposal, old, tip string) error {
+	if g.proposal != nil {
+		return g.proposeBranch(plan, old, tip)
+	}
+
+	if old != tip {
+		if err := g.advance(ctx, old, tip); err != nil {
+			return err
+		}
+
+		if err := g.checkTip(ctx, g.Base, plan.base); err != nil {
+			return err
+		}
 	}
 
 	return g.openDraft(ctx, plan, tip)

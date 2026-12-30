@@ -33,6 +33,7 @@ type githubExchange struct {
 
 type githubTransport struct {
 	tb          *testing.T
+	draft       string
 	publication string
 	status      string
 	pullStates  []string
@@ -116,6 +117,8 @@ func (m *githubTransport) checkBody(req *http.Request, path string) {
 	switch path {
 	case "/statuses/" + head:
 		m.status = string(data)
+	case cycleReleases:
+		m.draft = string(data)
 	case cycleRelease:
 		m.publication = string(data)
 	case testTagRefs:
@@ -249,6 +252,34 @@ func TestFinishRelease(t *testing.T) {
 	for range 2 {
 		if err := client.Finish(t.Context(), githubTag, merge, "notes", map[string]string{path: githubHash}); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestReleaseTargetAfterWorkflowChanges(t *testing.T) {
+	t.Parallel()
+
+	for _, actions := range []bool{true, false} {
+		client := githubFixture(t,
+			githubRef(merge), githubGet(cycleReleases, "[]"),
+			githubExchange{http.MethodPost, cycleReleases, githubDraft},
+			githubGet(cycleAssets, "[]"), githubRef(merge),
+			githubExchange{http.MethodPatch, cycleRelease, githubPublished}, githubRef(merge))
+		client.actions = actions
+
+		if err := client.Finish(t.Context(), githubTag, merge, "notes", nil); err != nil {
+			t.Fatal(err)
+		}
+
+		mock, ok := client.transport.(*githubTransport)
+		if !ok {
+			t.Fatal("missing transport")
+		}
+
+		for _, data := range []string{mock.draft, mock.publication} {
+			if strings.Contains(data, "target_commitish") == actions || !actions && !strings.Contains(data, merge) {
+				t.Fatalf("actions=%t, wrong release target in %s", actions, data)
+			}
 		}
 	}
 }

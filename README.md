@@ -2,7 +2,7 @@
 
 Use these images and workflows in your Woodpecker repository. Start with PR checks. Add UCI when you want to approve tested artifacts and publish them without rebuilding.
 
-[GitHub Actions builds and releases RevoTale/ci itself](docs/repository.md).
+[GitHub Actions builds and releases RevoTale/ci itself](docs/repository.md). Woodpecker projects choose their own [candidate and release registries](docs/release.md#registry-settings).
 
 [Migrate a repository](docs/migrate.md) ·
 [Dependency updates](docs/integrate-dependency-updates.md) ·

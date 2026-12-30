@@ -14,7 +14,8 @@ export WOODPECKER_BACKEND_DOCKER_HOST="$(docker context inspect --format '{{.End
 ```
 
 Use Woodpecker CLI 3.21.0 for workflow concurrency groups. Pass repository
-variables explicitly for the metadata labels. Run `task test:unit` and
+variables explicitly for the metadata labels and registry paths. With CLI 3.21,
+pass `--env CI_REPO=RevoTale/ci` alongside `--repo RevoTale/ci`. Run `task test:unit` and
 `task lint` in the Dev Container. The release tests use GitHub and OCI
 fixtures and cannot publish to a real registry.
 

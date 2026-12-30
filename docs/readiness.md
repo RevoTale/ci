@@ -11,7 +11,7 @@ Use this checklist after [operator setup](release.md#operator-setup). Keep the c
 | GitHub | Require PRs into `main`, an up-to-date base and [`ci/ready`](#required-merge-check). Only the release bot can update `next-release/main`. Only the publisher can create stable tags. Nobody can move or delete them. |
 | Optional AI review | The repository runs its own review workflow. GitHub blocks a failed review only when its status is required. |
 | Woodpecker | Use an isolated builder. Keep repository trust off. Hold untrusted runs and the release branch push until approved. Disable cancellation of previous **push** pipelines so a later merge cannot interrupt tagging. Cancellation for ordinary PRs is optional. |
-| Private OCI | Set `UCI_REGISTRY` before YAML evaluation. With disposable tags, check that staging can create but cannot overwrite or delete. The archive account can move a candidate to `obsolete-*` but cannot create a candidate or delete by digest. The reader can only pull. Keep these credentials out of PRs and Buildx. |
+| Private OCI | Check the [registry settings](release.md#registry-settings) and confirm each repository has its own path. With disposable tags, check that staging can create but cannot overwrite or delete. The archive account can move a candidate to `obsolete-*` but cannot create a candidate or delete by digest. The reader can only pull. Keep these credentials out of PRs and Buildx. |
 | GitHub identities | Set `UCI_CANDIDATE_OWNER` and `UCI_WOODPECKER_OWNER` to the two [status creators](release.md#candidate-approval) for `uci main` and `uci publish`. Leave `UCI_STATUS_OWNER` unset unless PR reuse is trusted. |
 
 Check both branch rules, tag rules and all bypass lists as an administrator in the consumer repository.

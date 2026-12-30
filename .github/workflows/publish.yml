@@ -1,6 +1,7 @@
 name: Publish approved images
 
 on:
+  workflow_dispatch:
   push:
     tags: ['v*']
 
@@ -18,13 +19,18 @@ jobs:
     steps:
       - name: Require a configured protected tag
         env:
-          ENABLED: ${{ github.repository == 'RevoTale/ci' && github.ref_protected && vars.UCI_RELEASES == 'enabled' }}
+          ENABLED: ${{ github.repository == 'RevoTale/ci' && github.ref_protected && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && vars.UCI_RELEASES == 'enabled' }}
         run: test "$ENABLED" = true
 
   publish:
     needs: verify
     runs-on: ubuntu-24.04-arm
     environment: uci-publish
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,12 +38,11 @@ jobs:
       - uses: ./.github/actions/bootstrap
       - name: Copy the verified digests, check consumer pulls and publish GitHub Release last
         env:
-          UCI_TOKEN: ${{ secrets.UCI_FORGE_TOKEN }}
-          UCI_CANDIDATE_OWNER: ${{ vars.UCI_CANDIDATE_OWNER }}
-          UCI_STORE: ${{ vars.UCI_STORE }}
-          UCI_STORE_USERNAME: ${{ secrets.UCI_READER_USERNAME }}
-          UCI_STORE_PASSWORD: ${{ secrets.UCI_READER_PASSWORD }}
+          UCI_TOKEN: ${{ github.token }}
+          UCI_STORE: ghcr.io/revotale/ci-candidates
+          UCI_STORE_USERNAME: ${{ github.actor }}
+          UCI_STORE_PASSWORD: ${{ github.token }}
           UCI_PUBLIC: ghcr.io/revotale/ci
-          UCI_PUBLIC_USERNAME: ${{ secrets.UCI_PUBLIC_USERNAME }}
-          UCI_PUBLIC_PASSWORD: ${{ secrets.UCI_PUBLIC_PASSWORD }}
+          UCI_PUBLIC_USERNAME: ${{ github.actor }}
+          UCI_PUBLIC_PASSWORD: ${{ github.token }}
         run: .uci/ci-release publish

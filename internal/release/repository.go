@@ -3,7 +3,9 @@ package release
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -32,15 +34,42 @@ func RunRepository(ctx context.Context, args []string) error {
 		return RunCheck(ctx, args[1])
 	}
 
+	if len(args) == 1 && args[0] == "propose" {
+		forge.proposal = os.Stdout
+		args = []string{mainStep}
+	}
+
 	return runProtected(ctx, args, forge)
 }
 
 func (g *GitHub) repositoryPush() bool {
-	_, validAttempt := g.statusTarget()
+	positive := regexp.MustCompile(`^[1-9][0-9]*$`)
 
-	return validAttempt && os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("GITHUB_EVENT_NAME") == pushEvent &&
+	return g.Repo == actionsRepo && g.Base == actionsBase &&
+		positive.MatchString(os.Getenv(actionsRunID)) && positive.MatchString(os.Getenv(actionsAttempt)) &&
+		os.Getenv("GITHUB_ACTIONS") == "true" && trustedEvent(os.Getenv(eventRef)) &&
 		os.Getenv("GITHUB_REPOSITORY") == g.Repo && os.Getenv("GITHUB_REF_PROTECTED") == "true" &&
 		commitSHA(os.Getenv(actionsSHA)) && repositoryWorkflow(os.Getenv(eventRef))
+}
+
+// A missing tag push can be recovered by dispatching on that existing tag.
+// Publication still checks the live ref, merge and original approval.
+func trustedEvent(ref string) bool {
+	event := os.Getenv("GITHUB_EVENT_NAME")
+
+	return event == pushEvent || (event == "workflow_dispatch" && strings.HasPrefix(ref, "refs/tags/"))
+}
+
+func writeApproval(output io.Writer, hash string) error {
+	if !validDigest(hash) {
+		return errPlan
+	}
+
+	if _, err := fmt.Fprintf(output, "digest=%s\nattempt=%s\n", hash, os.Getenv(actionsAttempt)); err != nil {
+		return fmt.Errorf("record candidate digest: %w", err)
+	}
+
+	return nil
 }
 
 func repositoryWorkflow(ref string) bool {

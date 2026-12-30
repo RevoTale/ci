@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -14,24 +12,11 @@ import (
 
 const (
 	actionsRepo      = "RevoTale/ci"
-	actionsURL       = "https://github.com/" + actionsRepo + "/actions/runs/"
+	approvalPrefix   = "Approved manifest "
 	actionsFile      = ".github/workflows/ci.yml"
 	actionsReady     = "ci/ready"
 	actionsCompleted = "completed"
 )
-
-func (g *GitHub) statusTarget() (string, bool) {
-	if !g.actions {
-		target := os.Getenv("CI_PIPELINE_URL") + "/" + os.Getenv("CI_WORKFLOW_NUMBER")
-
-		return target, trustedTarget(target)
-	}
-
-	suffix := os.Getenv(actionsRunID) + "/attempts/" + os.Getenv(actionsAttempt)
-
-	return actionsURL + suffix, g.Repo == actionsRepo && g.Base == actionsBase &&
-		regexp.MustCompile(`^[1-9][0-9]*/attempts/[1-9][0-9]*$`).MatchString(suffix)
-}
 
 // Only this repository publishes its tools through Actions. Consumers keep
 // the Woodpecker evidence checks even when they have a workflow named ci.yml.
@@ -125,33 +110,39 @@ func (g *GitHub) actionsAtMerge(ctx context.Context, sha string, mergedAt time.T
 	return run, nil
 }
 
-func (g *GitHub) actionsStatus(ctx context.Context, items []candidateReport, sha, owner, digest string,
-	mergedAt time.Time,
-) error {
+// Only the protected release push can bind a manifest to the reviewed SHA.
+func (g *GitHub) actionsStatus(ctx context.Context, sha, digest string, mergedAt time.Time) error {
 	if g.Repo != actionsRepo || g.Base != actionsBase || !commitSHA(sha) {
 		return errPlan
 	}
 
-	// The statuses endpoint returns newest first, including pending and failed attempts.
-	for idx := range items {
-		seal := &items[idx]
-		if !strings.EqualFold(seal.Context, planStatus) || seal.CreatedAt.After(mergedAt) {
-			continue
-		}
-
-		if !seal.passed(owner) || seal.Description != digest {
-			return errPlan
-		}
-
-		run, err := g.actionsAtMerge(ctx, sha, mergedAt)
-		if err != nil {
-			return err
-		}
-
-		return g.verifySeal(ctx, run, seal, mergedAt)
+	run, err := g.actionsAtMerge(ctx, sha, mergedAt)
+	if err != nil {
+		return err
 	}
 
-	return errPlan
+	if !run.successful() || run.Started.Before(run.Created) {
+		return errPlan
+	}
+
+	jobs, err := g.actionsJobs(ctx, run)
+	if err != nil {
+		return err
+	}
+
+	ready := passedBeforeMerge(jobs, run, actionsReady, mergedAt)
+	if ready == nil || !ready.approved(run, digest) {
+		return errPlan
+	}
+
+	return nil
+}
+
+type actionsStep struct {
+	Completed  time.Time `json:"completed_at"` //nolint:tagliatelle // GitHub REST field name.
+	Name       string
+	Status     string
+	Conclusion string
 }
 
 type actionsJob struct {
@@ -160,6 +151,7 @@ type actionsJob struct {
 	Name       string
 	Status     string
 	Conclusion string
+	Steps      []actionsStep
 	ID         int64
 	RunID      int64 `json:"run_id"`      //nolint:tagliatelle // GitHub REST field name.
 	Attempt    int64 `json:"run_attempt"` //nolint:tagliatelle // GitHub REST field name.
@@ -184,32 +176,33 @@ func (g *GitHub) actionsJobs(ctx context.Context, run *actionsRun) ([]actionsJob
 }
 
 func (job *actionsJob) passed(run *actionsRun) bool {
-	return job.RunID == run.ID && job.SHA == run.SHA && (job.Attempt == 0 || job.Attempt == run.Attempt) &&
+	return job.RunID == run.ID && job.SHA == run.SHA && job.Attempt == run.Attempt &&
 		job.Status == actionsCompleted && job.Conclusion == successState && !job.Completed.Before(run.Started)
 }
 
-// The final job can unlock the merge before GitHub updates the workflow itself.
-func (g *GitHub) verifySeal(ctx context.Context, run *actionsRun, seal *candidateReport, mergedAt time.Time) error {
-	target := fmt.Sprintf("%s%d/attempts/%d", actionsURL, run.ID, run.Attempt)
-	if seal.TargetURL != target || run.Status != actionsCompleted || run.Conclusion != successState ||
-		run.Started.Before(run.Created) || seal.CreatedAt.Before(run.Started) {
-		return errPlan
+// Reject an ambiguous, skipped, stale or post-merge approval, even when the
+// surrounding job is green. A retry must attest its own tested manifest.
+func (job *actionsJob) approved(run *actionsRun, digest string) bool {
+	found := false
+
+	for _, step := range job.Steps {
+		if !strings.HasPrefix(step.Name, approvalPrefix) {
+			continue
+		}
+
+		if found || step.Name != approvalPrefix+digest || step.Status != actionsCompleted ||
+			step.Conclusion != successState || step.Completed.Before(run.Started) || step.Completed.After(job.Completed) {
+			return false
+		}
+
+		found = true
 	}
 
-	jobs, err := g.actionsJobs(ctx, run)
-	if err != nil {
-		return err
-	}
-
-	if !passedBeforeMerge(jobs, run, actionsReady, seal.CreatedAt, mergedAt) {
-		return errPlan
-	}
-
-	return nil
+	return found
 }
 
-func passedBeforeMerge(jobs []actionsJob, run *actionsRun, name string, earliest, merged time.Time) bool {
-	found := false
+func passedBeforeMerge(jobs []actionsJob, run *actionsRun, name string, merged time.Time) *actionsJob {
+	var found *actionsJob
 
 	for idx := range jobs {
 		job := &jobs[idx]
@@ -217,11 +210,11 @@ func passedBeforeMerge(jobs []actionsJob, run *actionsRun, name string, earliest
 			continue
 		}
 
-		if found || !job.passed(run) || job.Completed.Before(earliest) || job.Completed.After(merged) {
-			return false
+		if found != nil || !job.passed(run) || job.Completed.After(merged) {
+			return nil
 		}
 
-		found = true
+		found = job
 	}
 
 	return found

@@ -1,49 +1,43 @@
 # Release RevoTale/ci
 
-Use [GitHub Actions](../.github/workflows/ci.yml) for this repository. For your own Woodpecker project, start with the [consumer guide](release.md).
+[GitHub Actions](../.github/workflows/ci.yml) runs this public project on GitHub-hosted ARM64 runners. GitHub and GHCR handle publication. No Homelab service is required. Woodpecker projects use [their own workflows and registries](release.md).
 
 ## What runs
 
 ```text
-PR into main       → lint, unit, native images, Woodpecker smoke → ci/ready
-Merge to main      → update the one release PR since the last tag
-next-release/main  → check, stage privately, show both digests
-                   → approve smoke, test, seal, retire → ci/ready
-Release PR merge   → verify the approved tree and tag the exact merge SHA
-vX.Y.Z             → copy by digest, verify pulls, publish GitHub Release
+Ordinary PR         → lint, unit, native images, Woodpecker smoke → ci/ready
+Merge to main       → prepare one release PR from all changes since the last tag
+next-release/main   → build missing images for ARM64 and AMD64 → show digests
+                    → approve smoke → test the pinned images → seal → ci/ready
+Release PR merge    → verify the approved tree, manifest and exact merge SHA
+vX.Y.Z              → copy by digest → check public pulls → GitHub Release
 ```
 
-A PR tests GitHub's merge checkout without release secrets. A manual run does the same checks on the selected ref. Only a protected push to `next-release/main` can prepare the release candidate. An AI review is optional and independent.
+A PR tests GitHub’s merge checkout with read-only permissions. Forks must rename a branch called `next-release/main` before opening a PR. A manual **CI** run checks the selected ref. Only protected pushes can prepare candidates. An AI review is optional.
 
-The [smoke test](../tests/consumer/smoke.yaml) runs a small Woodpecker project using our Buildx plugin and base image. It verifies the labels, revision and version of the image the plugin produces. PRs use local tags. Release smoke pulls the two approved digests, signs out and runs on a fresh VM with no publishing credentials.
+## Run a release
 
-## Before enabling releases
+1. Merge the ordinary PR after `ci/ready`. In the **main** job summary, check the base and previous head against the current branches. Run the proposed GitHub CLI command as the publisher. It advances `next-release/main` without force. Open or refresh the draft PR to `main` with the new changelog section.
+2. Check the release PR head and both digests in **snapshot**. Approve **uci-smoke** for that run. A fresh runner pulls those digests, signs out and [tests them with Woodpecker](../tests/consumer/smoke.yaml).
+3. Check the version and the **Approved manifest** digest in the green `ci/ready` job. Merge the release PR. The [controller](../internal/release/actions.go) checks the workflow, SHA, attempt, digest and completion time at merge.
+4. Fetch `origin main`. Confirm the SHA in the **main** job matches the merged PR, then run its tag command. [Publish](../.github/workflows/publish.yml) verifies everything again and publishes the tested bytes. The Git tag points to the merge. The OCI revision stays on the candidate commit.
 
-PR checks work without a private store. Configure the following **before merging the migration**. A protected push fails closed until the last step.
+**Optional automatic refs.** Set `UCI_AUTOMATIC_REFS=true` only with a publisher authorized to update the release branch and create tags. Put its `UCI_FORGE_TOKEN` in `uci-main` only. It needs Actions read, contents and PR write. It performs both ref writes and maintains the draft PR. A missing token stops this mode. The [built-in token cannot trigger the follow-up pushes](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
 
-1. Require current PRs and `ci/ready` from GitHub Actions on `main`. Require approval of untrusted changes outside the PR workflow. Limit writes to `next-release/main` and creation of `v*` to the publisher. Block tag updates and deletion. Disable the old publisher before switching.
-2. Set the repository variable `UCI_STORE` to a private OCI prefix such as `registry.example/revotale/ci`. Linux ARM64 hosted runners must reach it over trusted HTTPS. Keep candidates private. Exercise two revisions in a test namespace and verify [permissions and cleanup](release.md#operator-setup), including deletion by tag while retaining another tag for the same digest.
-3. Set `UCI_CANDIDATE_OWNER` to the GitHub login posting `uci/candidate`. Create the protected environments below. Limit each to the listed refs and put secrets only in those environments. Require manual approval for `uci-smoke`.
-4. Verify the read, create, retire and publisher accounts separately. Set the repository variable `UCI_RELEASES` to `enabled` last.
+## One-time GitHub setup
 
-| Environment | Allowed refs | Secrets |
-| --- | --- | --- |
-| `uci-checks` | `main`, `next-release/main` | Reader and check writer |
-| `uci-main` | `main` | Reader and `UCI_FORGE_TOKEN` |
-| `uci-candidate` | `next-release/main` | Reader, candidate writer, retirement account and `UCI_STATUS_TOKEN` |
-| `uci-smoke` | `next-release/main` | Reader only |
-| `uci-publish` | Tags `v*` | Reader, `UCI_FORGE_TOKEN` and GHCR publisher |
+- Require PRs, an up-to-date base and `ci/ready` from GitHub Actions on `main`. Require approval of untrusted runs. Reserve release branch writes and `v*` creation for the publisher. Block branch deletion, force-push, tag updates and tag deletion in separate rules without exceptions.
+- Restrict **uci-main** to branch `main`, **uci-smoke** to branch `next-release/main` with manual approval, and **uci-publish** to tags `v*`.
+- Grant this repository Actions **Write** on GHCR `ci/base` and `ci/buildx`. Allow creation under `ghcr.io/revotale/ci-candidates`. Only trusted maintainers may write workflows. [Package access](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility) applies to a repository. Forks of a public project may read its packages. Keep sensitive data out of these candidates.
+- Disable the old publisher. Set the repository variable `UCI_RELEASES=enabled` last. No standing credentials are needed for the default mode.
 
-Use both `_USERNAME` and `_PASSWORD` with each registry prefix. `UCI_READER` reads. `UCI_STORE` reads and creates immutable records. `UCI_ARCHIVE` can retire a candidate and cannot create one. `UCI_PUBLIC` publishes to `ghcr.io/revotale/ci`. The final pull check uses public access.
+## Retry
 
-`UCI_STATUS_TOKEN` reads contents and PRs and writes commit statuses. Both forge tokens need Actions, PR and status reads. On main the publisher also writes contents and PRs. On tags it writes releases. The main token must [trigger subsequent push workflows](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow). Use a dedicated publisher token for this, since pushes made with the built-in `GITHUB_TOKEN` do not trigger those runs.
+- **Draft out of date** — use the latest main run. If the push ran before the draft existed, open the draft and rerun the release branch push.
+- **Build or smoke failed** — choose **Re-run all jobs** on that push. Verified images skip both Buildx targets. Approve the new attempt after checking the digests.
+- **Tag missing** — rerun the main push for the release merge. Use its verified SHA even if main has advanced.
+- **Partial publication** — rerun the original tag workflow. If no run exists, dispatch **Publish approved images** on the existing protected tag. Matching digests stay intact. Restore missing approved data before retrying. Never move a tag.
 
-## Approve and recover
+Keep the GHCR candidates for retries. This workflow has no deletion step. The [Woodpecker retention policy](release.md#operator-setup) needs a registry with separate tag permissions.
 
-- **Before smoke**, compare the `snapshot` summary with the current release PR head. Approve only that run and those two digests.
-- **Before merge**, check the version, the manifest digest in `uci/candidate` and a green `ci/ready` on the same push. The [controller](../internal/release/actions.go) verifies the run, attempt, SHA, status author and completion time at merge.
-- **Candidate failed** — fix the cause and choose **Re-run all jobs** on the protected push. The controller verifies existing records first. A successful image skips both Buildx targets. A failed smoke repeats against the same digests. A seal from another attempt cannot authorize the new run.
-- **Tag missing** — retry the main push for the release merge. A later main commit cannot replace its SHA.
-- **Partial publication** — rerun the original [tag workflow](../.github/workflows/publish.yml). Matching destinations stay intact. Missing approved bytes or conflicts stop publication. Restore missing data before retrying. Never move a tag.
-
-A changed tree, including `CHANGELOG.md`, invalidates check reuse. Bump [the environment](../.uci.json) if external inputs change. After a controller change, rebuild on Linux ARM64 with the [pinned flags](../.github/actions/bootstrap/action.yml) and review the [checksum](../.github/actions/bootstrap/controller.sha256). Run `task uci:bootstrap` separately for the [Woodpecker example](../examples/woodpecker-release/.woodpecker/) and update every matching hash.
+A changed tree, including `CHANGELOG.md`, invalidates check reuse. Update [the environment](../.uci.json) when external inputs change. Rebuild the controller on Linux ARM64 with the [pinned flags](../.github/actions/bootstrap/action.yml) and review the [checksum](../.github/actions/bootstrap/controller.sha256). For the first release, also update the matching `task uci:bootstrap` hashes.

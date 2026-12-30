@@ -26,13 +26,13 @@ func (g *GitHub) candidateStatus(ctx context.Context, sha, owner, expected strin
 		return errPlan
 	}
 
+	if g.actions {
+		return g.actionsStatus(ctx, sha, expected, mergedAt)
+	}
+
 	items, err := githubList[candidateReport](ctx, g, "/commits/"+sha+"/statuses")
 	if err != nil {
 		return err
-	}
-
-	if g.actions {
-		return g.actionsStatus(ctx, items, sha, owner, expected, mergedAt)
 	}
 
 	latest, err := latestCandidateReports(items, mergedAt)
