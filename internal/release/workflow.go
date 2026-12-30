@@ -28,6 +28,10 @@ const (
 	retireStep    = "retire"
 	publishStep   = "publish"
 	tagEnv        = "CI_COMMIT_TAG"
+	pushEvent     = "push"
+	tagEvent      = "tag"
+	commitRef     = "CI_COMMIT_REF"
+	pipelineEvent = "CI_PIPELINE_EVENT"
 	storeEnv      = "UCI_STORE"
 	publicEnv     = "UCI_PUBLIC"
 )
@@ -67,10 +71,10 @@ func Run(ctx context.Context, args []string) error {
 		return RunCheck(ctx, args[1])
 	}
 
-	return runProtected(ctx, args)
+	return runProtected(ctx, args, workflowForge())
 }
 
-func runProtected(ctx context.Context, args []string) error {
+func runProtected(ctx context.Context, args []string, forge *GitHub) error {
 	step := args[0]
 	if !allowedStep(step) || !validArgs(args) {
 		return errStep
@@ -84,10 +88,10 @@ func runProtected(ctx context.Context, args []string) error {
 	case filesStep:
 		return RunFiles(ctx)
 	case pendingStep, failureStep:
-		return reportAttempt(ctx, step)
+		return reportAttempt(ctx, step, forge)
 	}
 
-	cycle, err := config(ctx)
+	cycle, err := config(ctx, forge)
 	if err != nil {
 		return err
 	}
@@ -130,11 +134,11 @@ func validArgs(args []string) bool {
 }
 
 func allowedStep(step string) bool {
-	sha, ref := os.Getenv(checkCommit), os.Getenv("CI_COMMIT_REF")
+	sha, ref := os.Getenv(checkCommit), os.Getenv(commitRef)
 	tag := os.Getenv(tagEnv)
 
 	if step == publishStep {
-		return os.Getenv("CI_PIPELINE_EVENT") == "tag" && ValidTag(tag) && commitSHA(sha) && ref == "refs/tags/"+tag
+		return os.Getenv(pipelineEvent) == tagEvent && ValidTag(tag) && commitSHA(sha) && ref == "refs/tags/"+tag
 	}
 
 	branch := os.Getenv(checkBranch)
@@ -164,8 +168,8 @@ func workflowForge() *GitHub {
 
 // Status steps need no registry credentials. A replay after merge must not
 // replace the attestation needed by a publication retry.
-func reportAttempt(ctx context.Context, state string) error {
-	cycle := Cycle{Forge: workflowForge(), Commit: os.Getenv(checkCommit)}
+func reportAttempt(ctx context.Context, state string, forge *GitHub) error {
+	cycle := Cycle{Forge: forge, Commit: os.Getenv(checkCommit)}
 
 	tree, err := checkedTree(ctx, cycle.Commit)
 	if err != nil {
@@ -180,7 +184,7 @@ func reportAttempt(ctx context.Context, state string) error {
 	return cycle.report(ctx, state, "Candidate verification "+state)
 }
 
-func config(ctx context.Context) (Cycle, error) {
+func config(ctx context.Context, forge *GitHub) (Cycle, error) {
 	var cfg settings
 
 	tree, err := checkedTree(ctx, os.Getenv(checkCommit))
@@ -206,7 +210,7 @@ func config(ctx context.Context) (Cycle, error) {
 		return Cycle{}, err
 	}
 
-	return Cycle{Forge: workflowForge(), Store: store, Commit: os.Getenv(checkCommit), Tree: tree,
+	return Cycle{Forge: forge, Store: store, Commit: os.Getenv(checkCommit), Tree: tree,
 		Owner: os.Getenv("UCI_CANDIDATE_OWNER"), Environment: cfg.Environment,
 		Images: cfg.Images, Files: cfg.Files, ImagePlatform: cfg.ImagePlatform}, nil
 }

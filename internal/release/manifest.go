@@ -349,8 +349,8 @@ func (c Cycle) collectArtifacts(ctx context.Context, plan *Manifest) error {
 }
 
 func (c Cycle) report(ctx context.Context, state, description string) error {
-	target := os.Getenv("CI_PIPELINE_URL") + "/" + os.Getenv("CI_WORKFLOW_NUMBER")
-	if !trustedTarget(target) || (state == successState && !validDigest(description)) {
+	target, valid := c.Forge.statusTarget()
+	if !valid || (state == successState && !validDigest(description)) {
 		return errPlan
 	}
 

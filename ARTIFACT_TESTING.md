@@ -1,13 +1,15 @@
-# Why we test inside the Dockerfile
+# Test the runtime and the release image
 
-- We wanted to verify the image other projects will use, then publish it without repeating expensive build steps.
-- Our first idea was to build once, run checks inside the image, then publish that same image.
-- Woodpecker can share files between steps, but cannot use an image archive directly as a step image. Running it would require a registry or a container runtime.
-- We explored temporary storage and a single build/test/publish step. These still required additional setup to run the image.
-- For simple tool checks, we chose Dockerfile targets instead: `artifact-test` extends the complete runtime stage and checks Go and Task through `RUN`.
-- CI then builds `release`, reusing matching cached layers. Test layers stay out of the published image.
-- This keeps the workflow based on standard build tooling and configuration, without our own scripts. The pattern works with Docker and Kubernetes agents; builder setup remains separate.
-- Artifact tests and non-release builds use the builder's native platform.
-  The release PR prepares [the selected platforms](docs/release.md#image-platforms),
-  ARM64 and AMD64 by default. Consumer smoke pulls the private images before
-  approval. The tag pipeline copies and verifies each approved digest without Buildx.
+The [base Dockerfile](images/go-task/Dockerfile) and [Buildx Dockerfile](images/buildx/Dockerfile) share this pattern.
+
+```text
+runtime
+├── artifact-test   run commands on the builder’s native platform
+└── release         ship the runtime without the test layers
+```
+
+In the [Woodpecker image workflow](examples/woodpecker-release/.woodpecker/image.yaml), Buildx checks the tools inside the image and reuses matching layers for `release`. This works without loading a local image archive as a Woodpecker step.
+
+Native tests alone cannot verify the published digest. The [candidate workflow](examples/woodpecker-release/.woodpecker/candidate.yaml) runs a consumer against the staged images. UCI checks the digests before and after smoke, then records them for [publication and retries](docs/release.md#retry).
+
+See [GitHub Actions](docs/repository.md) for how RevoTale/ci tests and publishes its own images.

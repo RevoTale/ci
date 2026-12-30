@@ -1,28 +1,28 @@
-# Releases
+# Woodpecker releases with UCI
 
-## Release checklist
+Use this guide to release your project. [GitHub Actions builds and publishes RevoTale/ci itself](repository.md).
 
-| When | Who | What to do |
-| --- | --- | --- |
-| Once per repository | Operator | Complete [operator setup](#operator-setup) and [check readiness](readiness.md) before enabling release writes. |
-| Ordinary PR | Maintainer | Check the exact revision before admitting the run in Woodpecker. Wait for validation, both image jobs and any checks required by GitHub. |
-| After merge | UCI | Update the single release PR with all changes since the last version. |
-| New release PR revision | Operator | For this repository, [authorize that candidate](#approve-the-candidate-builder) for smoke. |
-| Ready to ship | Maintainer | Check the version and both [candidate statuses](#candidate-approval) for the current head. Mark the draft ready and merge when GitHub allows it. |
-| After merge | UCI | Tag that merge SHA, copy approved artifacts, verify and publish the GitHub release. |
-| Interrupted | Maintainer | [Restart the original event](#retry). Do not move the tag. |
+## Consumer setup
+
+For checks alone, pick [Docker](../examples/woodpecker.yaml) or [files](../examples/task-workflow.yaml). The [full release example](../examples/woodpecker-release/.woodpecker/) ships a base image and a privileged Buildx plugin.
+
+1. **Copy the eight YAML files** into `.woodpecker/` or adapt existing jobs in place. Preserve the triggers and [two final workflows](readiness.md#required-merge-check).
+2. **Pin a verified release** with `uci` in the base and, for Docker, `uci_image` support in the wrapper. The example [bootstraps](#first-release) because v0.1.8 lacks UCI. Remove `bootstrap`, `verify-bootstrap` and the `install-uci` anchors and calls. In `candidate-pending`, replace `depends_on: [verify-bootstrap]` with `depends_on: []`. Replace `/tmp/uci` with `/usr/local/bin/uci`.
+3. **Configure [`.uci.json`](../.uci.json).** Set [images and platforms](#image-platforms), [files](#files) and a distinct `environment` for your Woodpecker runner and toolchain. Use your own runner labels and project paths in `UCI_STORE` and `UCI_PUBLIC`.
+4. **Adapt checks.** In `validate.yaml`, lint `.woodpecker/` and replace the example fixtures with your project checks. Keep lint and unit tests. Set the image matrix, Dockerfiles and [required labels](../README.md#required-docker-settings). In `candidate.yaml`, replace the two consumer steps with a smoke test of your staged images before sealing.
+5. **Verify before switching.** Complete [operator setup](#operator-setup) and [readiness checks](readiness.md). Disable the previous publisher before enabling release writes.
 
 ## Flow
 
-[See the diagram](../README.md#optional-docker-releases-with-uci). Each row describes one event in this repository.
+[See the diagram](../README.md#optional-docker-releases-with-uci). For ordinary PRs, check the exact revision and workflow before admitting the run in Woodpecker.
 
 | Event | Workflows | Result |
 | --- | --- | --- |
-| Ordinary PR or manual run | [validate](../.woodpecker/validate.yaml), [image](../.woodpecker/image.yaml), [uci-pr-ready](../.woodpecker/uci-pr-ready.yaml) on PRs only | Lint, unit, native artifact tests and builds. No publication credentials. |
-| Ordinary merge to main | validate, [checks](../.woodpecker/checks.yaml), [release-pr](../.woodpecker/release-pr.yaml) | Update the cumulative release PR. Only the latest main run can refresh it. |
-| Protected push to `next-release/main` | validate, checks, image, [candidate](../.woodpecker/candidate.yaml), [uci-release-ready](../.woodpecker/uci-release-ready.yaml) | Stage both platforms privately, run consumer smoke, seal the manifest and retire earlier candidates. |
+| Ordinary PR or manual run | [validate](../examples/woodpecker-release/.woodpecker/validate.yaml), [image](../examples/woodpecker-release/.woodpecker/image.yaml), [uci-pr-ready](../examples/woodpecker-release/.woodpecker/uci-pr-ready.yaml) on PRs only | Lint, unit, native artifact tests and builds. No publication credentials. |
+| Ordinary merge to main | validate, [checks](../examples/woodpecker-release/.woodpecker/checks.yaml), [release-pr](../examples/woodpecker-release/.woodpecker/release-pr.yaml) | Update the cumulative release PR. Only the latest main run can refresh it. |
+| Protected push to `next-release/main` | validate, checks, image, [candidate](../examples/woodpecker-release/.woodpecker/candidate.yaml), [uci-release-ready](../examples/woodpecker-release/.woodpecker/uci-release-ready.yaml) | Stage the selected platforms privately, run consumer smoke, seal the manifest and retire earlier candidates. |
 | Release PR merge | validate, checks, release-pr | Verify the approved tree, statuses at merge and availability of all source content. Tag the exact GitHub `merge_commit_sha`. |
-| Stable tag `vX.Y.Z` | [release](../.woodpecker/release.yaml) | Copy each index by digest. Verify both platforms as a consumer and files by SHA-256. Publish GitHub Release last. |
+| Stable tag `vX.Y.Z` | [release](../examples/woodpecker-release/.woodpecker/release.yaml) | Copy images by digest. Verify the selected platforms as a consumer and files by SHA-256. Publish GitHub Release last. |
 
 **Version.** A new project starts at `v0.1.0`. A previous `v0.0.x` also advances to `v0.1.0`. After that, the highest change since the last release wins.
 
@@ -32,19 +32,19 @@
 | `feature`, `feature 🚀️`, `enhancement`, `refactor`, `enhancement 👆️` | `v0.2.0` |
 | Any other label or none | `v0.1.10` |
 
-UCI writes the version to `CHANGELOG.md`. A new release PR starts as a draft. An existing PR keeps its draft state.
+UCI updates one release PR with all changes since the last release and writes the version to `CHANGELOG.md`. A new PR starts as a draft. An existing PR keeps its draft state.
 
-**Candidate.** Buildx exports a local OCI layout without credentials. `uci stage` stores it as `candidate-<head-sha>`. Smoke builds a small consumer with the staged wrapper and base, checking OCI labels and provenance. UCI compares digests before and after smoke.
+**Candidate.** Buildx exports a local OCI layout without credentials. `uci stage` stores it as `candidate-<head-sha>`. In this example, [approve the candidate builder](#approve-the-candidate-builder) for each new head. Smoke builds a small consumer with the staged wrapper and base, checking OCI labels and provenance. UCI compares digests before and after smoke.
 
 **Approval.** `uci seal` checks the protected lint, unit and build records. It stores the repository, PR number, head, tree, version, environment, checks and artifacts in `uci/manifests`. The `uci/candidate` status shows the digest. Published images retain the tested candidate revision even if main has advanced.
 
 **Retirement.** After `seal`, `uci retire` rechecks the open PR and its sealed manifest with a separate account. It moves earlier sealed revisions of this PR to `obsolete-<sha>`, even across failed revisions. It moves each manifest last so a retry can finish the work.
 
-[ready-release-go](https://github.com/woodpecker-ci/plugin-ready-release-go/blob/4.2.0/src/cmd/release.ts) coupled release creation to its own ref selection. UCI controls release preparation and tag creation separately. Do not run both publishers.
+UCI replaces [ready-release-go](https://github.com/woodpecker-ci/plugin-ready-release-go/blob/4.2.0/src/cmd/release.ts) so it can tag the exact release PR merge.
 
 ## Reuse
 
-[Protected checks](../.woodpecker/checks.yaml) store lint and unit successes independently in `uci/checks`. Keys include the repository, operation, Git tree, declared environment and actual OS/architecture. The tree covers the Taskfile, dependencies, source and workflow configuration. Bump the environment in [the settings](../.uci.json) when external inputs change. Keep metadata-dependent checks out of this cache unless their inputs are included.
+[Protected checks](../examples/woodpecker-release/.woodpecker/checks.yaml) store lint and unit successes independently in `uci/checks`. Keys include the repository, operation, Git tree, declared environment and actual OS/architecture. The tree covers the Taskfile, dependencies, source and workflow configuration. Bump the environment in [the settings](../.uci.json) when external inputs change. Keep metadata-dependent checks out of this cache unless their inputs are included.
 
 Each protected job reads its matching record first. A hit skips the task and the GitHub PR lookup. PRs cannot write records. Set `UCI_STATUS_OWNER` only for an enforced, pinned PR validation workflow and identical runner environment. Then main can reuse the latest Woodpecker validation success for a same-repository PR with a matching tree, trusted creator and pipeline URL. If neither source confirms success, run the check. A changed changelog changes the tree. Format and workflow checks still run on protected pushes.
 
@@ -57,9 +57,9 @@ GitHub requires [`ci/ready`](readiness.md#required-merge-check) for merge. UCI v
 | `uci/candidate` | UCI | The description contains the approved manifest digest. |
 | `ci/woodpecker/push/candidate` | Woodpecker | The whole workflow passed, including smoke for images and `uci retire`. |
 
-Validation sets `uci/candidate` to pending before artifact work. Sealing posts the digest before retirement. A failed retirement still blocks `ci/ready`. An earlier failure or cancellation can leave UCI pending. Always check Woodpecker too.
+Keep the workflow named `candidate.yaml`. Run `uci pending` during protected validation and `uci failure` if the candidate workflow fails. Sealing posts the digest before retirement. A failed retirement still blocks `ci/ready`. An earlier failure or cancellation can leave UCI pending.
 
-Before merge, compare the [live run with GitHub](readiness.md#before-merging-a-release-pr). After merge, UCI checks the [GitHub statuses](https://docs.github.com/en/rest/commits/statuses) as of `merged_at`. A later restart cannot approve a missing result or invalidate an approved release.
+Before merge, check the version and compare the [live run with GitHub](readiness.md#before-merging-a-release-pr). Verify both statuses for the current head. Mark the draft ready and merge when GitHub allows it. After merge, UCI checks the [GitHub statuses](https://docs.github.com/en/rest/commits/statuses) as of `merged_at`. A later restart cannot approve a missing result or invalidate an approved release.
 
 ### Candidate retries
 
@@ -77,7 +77,7 @@ Before merge, compare the [live run with GitHub](readiness.md#before-merging-a-r
 
 ### First release
 
-This repository uses the verified v0.1.8 base and Buildx wrapper until UCI can publish itself. This wrapper enforces the four required labels. It can still repeat Buildx on a candidate restart. Staging keeps the original verified digest.
+The [Woodpecker example](../examples/woodpecker-release/.woodpecker/) uses this repository’s source and the verified v0.1.8 images. That wrapper enforces the four required labels but can repeat Buildx on a candidate restart. Staging keeps the original verified digest. With a released UCI base, start at step 3.
 
 1. A credential-free step runs `task uci:bootstrap` on Linux ARM64. It builds the controller with Go 1.27.5 and prints its SHA-256. The pinned v0.1.8 base downloads this toolchain through the Go module proxy. Keep checksum verification enabled.
 2. Each protected step copies the controller to its own `/tmp/uci`. The checksum in the reviewed workflow must match before it runs. If the controller changes, rebuild from a clean checkout and update every `install-uci` anchor in the same PR. Never copy a checksum from an untrusted run.
@@ -97,12 +97,12 @@ This extra approval applies when shipping the privileged Buildx plugin itself. A
 
 Complete these steps **before enabling release writes**. The repository cannot grant or restrict server permissions. Use [the readiness checklist](readiness.md) to verify them.
 
-- Use Woodpecker 3.21 with a separate builder host. Keep host volumes and repository-wide privilege disabled. Restrict privileged plugin execution independently of PR YAML. Allow only the exact pinned wrapper from [image.yaml](../.woodpecker/image.yaml) and the approved private candidate reference. Give the agent pull-only access to those private images. Never give pull credentials to PR commands.
+- Use Woodpecker 3.21 with a separate builder host. Keep host volumes and repository-wide privilege disabled. Restrict privileged plugin execution independently of PR YAML. Allow only the exact pinned wrapper in your [image workflow](../examples/woodpecker-release/.woodpecker/image.yaml). Only projects shipping that plugin need [candidate builder approval](#approve-the-candidate-builder). Give the agent pull-only access to private images. Never give pull credentials to PR commands.
 - In Woodpecker, hold untrusted runs for a trusted team member to check the exact SHA and workflow. Repeat for new commits. Approval admits the whole pipeline. Let validation pass before Docker runs.
-- In GitHub, require PRs into main and checks against the current base. Reserve `next-release/main` for the release writer in this repository. Reject forks using that name. Only the publisher can create stable tags. Deny moving or deleting them.
+- In GitHub, require PRs into main and checks against the current base. Reserve `next-release/main` for the project’s release writer. Reject forks using that name. Only the publisher can create stable tags. Deny moving or deleting them.
 - **Optional review.** Configure a separate reviewer workflow in the repository. GitHub can require its status. The reviewer owns any override and must report success before a required check clears. A successful review grants no builder privileges.
-- Set `UCI_CANDIDATE_OWNER` to the GitHub login posting `uci/candidate` and `UCI_WOODPECKER_OWNER` to the login posting Woodpecker statuses. Supply both non-secret logins to `uci main` and `uci publish`. Configure [`ci/ready`](readiness.md#required-merge-check) for this repository. Keep the default names for validation and candidate statuses. Only `UCI_STATUS_OWNER` opts into PR reuse. Wait for the new candidate before merging a legacy release PR.
-- Set the non-secret `UCI_REGISTRY` at [workflow evaluation](https://woodpecker-ci.org/docs/usage/environment), e.g. `registry.example/team` without a scheme or trailing slash. Each project appends its own path. Here the steps pass `registry.example/team/revotale/ci` as `UCI_STORE`. `UCI_PUBLIC` is the destination prefix, here `ghcr.io/revotale/ci`. Both require credentials. Require TLS and one writer per namespace. Deny overwrites. Never allow removal of a published tag. No registry implementation is required by name.
+- Set `UCI_CANDIDATE_OWNER` to the GitHub login posting `uci/candidate` and `UCI_WOODPECKER_OWNER` to the login posting Woodpecker statuses. Supply both non-secret logins to `uci main` and `uci publish`. Configure [`ci/ready`](readiness.md#required-merge-check) for the consumer repository. Keep the default names for validation and candidate statuses. Only `UCI_STATUS_OWNER` opts into PR reuse. Wait for the new candidate before merging a legacy release PR.
+- Set the non-secret `UCI_REGISTRY` at [workflow evaluation](https://woodpecker-ci.org/docs/usage/environment), e.g. `registry.example/team` without a scheme or trailing slash. Append your project path for `UCI_STORE`, e.g. `registry.example/team/payments`. For images, set a different destination prefix in `UCI_PUBLIC`, e.g. `ghcr.io/team/payments`. Both require credentials. Require TLS and one writer per namespace. Deny overwrites. Never allow removal of a published tag. No registry implementation is required by name.
 - Protect [secrets](https://woodpecker-ci.org/docs/usage/security-boundaries) by event **and** trusted ref and configuration. Event-only restrictions allow other pushes to request the same secrets in their own YAML. Restrict pushers or enforce this at the server. Never approve arbitrary workflows with these credentials.
 
 | Secret | Where used |
@@ -113,7 +113,7 @@ Complete these steps **before enabling release writes**. The repository cannot g
 | `uci_reader_username`, `uci_reader_password` | Read private records and artifacts during preflight, smoke, main and tag verification |
 | `uci_status_token` | Protected candidate push only, read PRs and contents, write commit statuses as `UCI_CANDIDATE_OWNER` |
 | `forge_token` | Main and protected tags, contents and PR writes plus status reads |
-| `registry_username`, `registry_password` | Publish to GHCR on protected tags only |
+| `registry_username`, `registry_password` | Publish images to the destination on protected tags only |
 
 Publication always requires credentials. For public images, verification uses anonymous pulls. For private releases only, pass a separate read-only account in `UCI_CONSUMER_USERNAME` and `UCI_CONSUMER_PASSWORD` to the publish step. Never reuse the publisher token.
 
@@ -136,11 +136,7 @@ Use a registry supporting OCI 1.1 artifacts, separate tag permissions and tag-on
 
 Before copying images, UCI checks existing GitHub release notes and assets for conflicts. It checks again before finishing the release. Publication across packages is not atomic. After a retry, compare the release PR's status digest with the stored manifest, verify each public image digest and confirm the Git tag still resolves to the recorded merge. See [local checks](local-verification.md).
 
-## Consumer setup
-
-Keep workflow YAML in the consumer repository. Start with [native image checks](../examples/woodpecker.yaml) or [file checks](../examples/task-workflow.yaml). Pin a verified release containing `uci` before adding promotion. Replace the bootstrap commands with the installed `uci` binary. Use the main and tag workflows above with the consumer's own destination and secrets. Keep the final workflow named `candidate.yaml`. Run `uci pending` on the protected release branch during validation and `uci failure` if the candidate workflow fails. Require smoke before `uci seal` for images. Run `uci retire` in its own step after sealing. Pass `uci_read_token` as `UCI_TOKEN` and the archive credentials as `UCI_STORE_USERNAME` and `UCI_STORE_PASSWORD` only there.
-
-### Image platforms
+## Image platforms
 
 Omit `imagePlatform` in [`.uci.json`](../.uci.json) to release **both** Linux ARM64 and AMD64. To build one platform for every image, use `linux/amd64` or `linux/arm64`. For example, an AMD64-only service can use
 
@@ -150,13 +146,13 @@ Omit `imagePlatform` in [`.uci.json`](../.uci.json) to release **both** Linux AR
 
 Use the same runner platform for `checks`, `image` and `candidate`. UCI includes the runner architecture in the results it verifies at seal time. For AMD64-only images, choose an AMD64 runner for all three jobs and update `environment`.
 
-1. In each [image job](../.woodpecker/image.yaml), run `uci preflight NAME`. It writes the version and selected platforms to `.uci/version.env`.
+1. In each [image job](../examples/woodpecker-release/.woodpecker/image.yaml), run `uci preflight NAME`. It writes the version and selected platforms to `.uci/version.env`.
 2. Set `uci_image: NAME` on both Buildx steps. Run `artifact-test` natively. Only the `release` export reads `env_file: .uci/version.env`. Omit `settings.platforms` there. Run `uci stage NAME` on the exported `.uci/layout`.
-3. In a fresh [candidate job](../.woodpecker/candidate.yaml), run `uci snapshot`, use the staged images in a consumer smoke test, then run `uci seal` and `uci retire` in separate steps.
+3. In a fresh [candidate job](../examples/woodpecker-release/.woodpecker/candidate.yaml), run `uci snapshot`, use the staged images in a consumer smoke test, then run `uci seal` and `uci retire` in separate steps.
 
 UCI verifies the exact platform set and required labels before sealing and again through the consumer registry. Publication preserves the digest of the index or single manifest.
 
-### Files
+## Files
 
 For a file-only project, use settings such as
 
@@ -164,7 +160,7 @@ For a file-only project, use settings such as
 {"environment":"pinned-toolchain-and-runner-v1","images":[],"files":["dist/app-linux-arm64","dist/app-linux-amd64"]}
 ```
 
-On the protected release branch push, run [validate](../.woodpecker/validate.yaml) and [checks](../.woodpecker/checks.yaml) first. Set `depends_on: [validate, checks]` on the file candidate workflow. Missing or mismatched lint or unit records block `uci seal`.
+On the protected release branch push, run [validate](../examples/woodpecker-release/.woodpecker/validate.yaml) and [checks](../examples/woodpecker-release/.woodpecker/checks.yaml) first. Set `depends_on: [validate, checks]` on the file candidate workflow. Missing or mismatched lint or unit records block `uci seal`.
 
 Run these four steps in a fresh workspace on the same platform as the checks. Keep the controller in the pinned base image.
 
@@ -181,53 +177,6 @@ For mixed releases, run `restore` and `files` in the smoke workspace before `sea
 
 ## Historical verification
 
-The following results describe earlier workflows and released images. They do not verify the new promotion path.
+[Release v0.1.8](https://github.com/RevoTale/ci/releases/tag/v0.1.8) supplied the example pins for ARM64 and AMD64. [Tag pipeline #79](https://ci.revotale.com/repos/4/pipeline/79) published both images. Smoke failed because the server had not allowed the new wrapper. After updating the allowlist, [server smoke #87](https://ci.revotale.com/repos/4/pipeline/87) passed without rebuilding the release.
 
-### Local verification, 2026-11-13
-
-The wrapper now passes required OCI metadata directly to upstream Buildx,
-without comma-separated env encoding. Missing, empty and whitespace-only
-values fail before building.
-
-- Dev Container: lint, unit tests, module verification and format/fix checks passed. Regression tests cover special characters, required fields and environment-file failures.
-- Woodpecker CLI 3.19.0 with Docker: the PR workflow passed both image matrices, YAML validation, formatting, lint and unit tests. No publication step ran.
-- Consumer smoke: the local wrapper built and exported an OCI image; integration checks passed for required labels, the comma-containing description and upstream provenance labels.
-- File-artifact example: a temporary consumer checkout ran `examples/task-workflow.yaml` with the local base image. It built the real wrapper binary once, verified its checksum and startup in the artifact step, and skipped publication for the PR event.
-- Docker example: a temporary consumer checkout ran `examples/woodpecker.yaml` with local images and the real Buildx Dockerfile. Both build targets passed through the wrapper, with a comma-containing description and cache export/import. Repository metadata was supplied through `--env` to work around the CLI 3.19.0 `--repo` bug; publication was skipped.
-- Architecture coverage: ARM64 artifact and release builds plus full consumer smoke; AMD64 artifact build and executable startup under emulation.
-
-Use [the local commands](local-verification.md) to reproduce these checks.
-They do not establish registry publication or server-side permissions.
-
-### Published verification, 2026-11-14
-
-Release [v0.1.8](https://github.com/RevoTale/ci/releases/tag/v0.1.8)
-published both images for `linux/arm64` and `linux/amd64`:
-
-- Base: `sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414`
-- Buildx: `sha256:bbd7e0a849e2e87c6e1bbecc6f8caf7fae0849b84b7e6abab34af07f9b1657b9`
-
-The published images passed the consumer smoke locally through Woodpecker CLI,
-pulled by these index digests. Required labels, the comma-containing description
-and provenance checks passed.
-
-[Tag pipeline #79](https://ci.revotale.com/repos/4/pipeline/79) published both
-images successfully, but its consumer step failed because the active server's
-privileged allowlist still contained only Buildx v0.1.6 and v0.1.7.
-
-After deploying the updated allowlist,
-[server smoke #87](https://ci.revotale.com/repos/4/pipeline/87) passed for both
-the v0.1.8 bare tag and its exact digest-pinned reference. Each built the consumer
-and verified the required OCI labels, including the comma-containing description
-and custom label. Tag provenance was checked in the local published-image smoke;
-the server rerun used a PR event and checked permissions, builds and labels.
-
-The temporary verification PR was closed without merging. Release images were
-not rebuilt or republished, so the index digests above remain unchanged.
-The published components are ready for consumer migrations following
-[the migration guide](migrate.md); each repository still needs its own checks,
-secrets, release and deployment paths verified before switching CI.
-
-Changing Compose environment requires container recreation; restarting an
-existing container does not apply the new environment. Preserve both the bare
-tag and exact digest-pinned Buildx reference in the allowlist.
+Those runs predate UCI. Use [local checks](local-verification.md) and [server readiness](readiness.md) to verify your own setup.

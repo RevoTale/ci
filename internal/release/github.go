@@ -26,6 +26,7 @@ var (
 type GitHub struct {
 	transport         http.RoundTripper
 	Repo, Base, Token string
+	actions           bool
 }
 
 const (

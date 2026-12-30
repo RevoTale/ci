@@ -1,0 +1,48 @@
+name: Test and build an image
+description: Share one BuildKit builder between the native test and the release target.
+inputs:
+  image:
+    description: Name below ghcr.io/revotale/ci
+    required: true
+  dockerfile:
+    description: Dockerfile with artifact-test and release targets
+    required: true
+  description:
+    description: Required OCI image description
+    required: true
+  version:
+    description: Release version or the local smoke tag
+    default: v0.0.0-local
+  platforms:
+    description: Candidate platforms from the controller. Empty for native PR checks.
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Test the native runtime
+      shell: bash
+      env:
+        FILE: ${{ inputs.dockerfile }}
+      run: docker buildx build --file "$FILE" --target artifact-test --output type=cacheonly .
+    - name: Export the release target with OCI metadata
+      shell: bash
+      env:
+        FILE: ${{ inputs.dockerfile }}
+        IMAGE: ${{ inputs.image }}
+        DESCRIPTION: ${{ inputs.description }}
+        VERSION: ${{ inputs.version }}
+        PLATFORMS: ${{ inputs.platforms || 'linux/arm64' }}
+        OUTPUT: ${{ inputs.platforms && 'type=oci,tar=false,dest=.uci/layout' || 'type=docker' }}
+      run: >-
+        docker buildx build --file "$FILE" --target release
+        --platform "$PLATFORMS" --output "$OUTPUT"
+        --tag "ghcr.io/revotale/ci/${IMAGE:?}:${VERSION:?}"
+        --label org.opencontainers.image.title=ci
+        --label "org.opencontainers.image.description=${DESCRIPTION:?}"
+        --label "org.opencontainers.image.authors=Liakhovskyi Vladyslav"
+        --label org.opencontainers.image.licenses=MIT
+        --label org.opencontainers.image.source=https://github.com/RevoTale/ci
+        --label org.opencontainers.image.url=https://github.com/RevoTale/ci
+        --label "org.opencontainers.image.created=$(date -u +%FT%TZ)"
+        --label "org.opencontainers.image.revision=${GITHUB_SHA:?}"
+        --label "org.opencontainers.image.version=${VERSION#v}" .

@@ -52,7 +52,7 @@ func checkResult(repo, tree, env, name string) (checkRecord, error) {
 func protectedCheck(sha string) bool {
 	base, branch := os.Getenv("CI_REPO_DEFAULT_BRANCH"), os.Getenv(checkBranch)
 
-	return os.Getenv("CI_PIPELINE_EVENT") == "push" && base != "" &&
+	return os.Getenv(pipelineEvent) == pushEvent && base != "" &&
 		(branch == base || branch == "next-release/"+base) && os.Getenv(checkPipeline) != "" &&
 		commitSHA(sha) && sha == os.Getenv(checkCommit)
 }
@@ -134,7 +134,7 @@ func (g *GitHub) RecordCheck(ctx context.Context, registry checkStore, sha, tree
 }
 
 func (g *GitHub) checkedPR(ctx context.Context, sha, tree string) bool {
-	if os.Getenv(checkBranch) != g.Base || os.Getenv(checkOwner) == "" {
+	if os.Getenv(checkBranch) != g.Base || (!g.actions && os.Getenv(checkOwner) == "") {
 		return false
 	}
 
@@ -146,6 +146,10 @@ func (g *GitHub) checkedPR(ctx context.Context, sha, tree string) bool {
 	source, err := g.source(ctx, pull, pull.Head.SHA)
 	if err != nil || source.Tree != tree {
 		return false
+	}
+
+	if g.actions {
+		return g.actionsPR(ctx, pull)
 	}
 
 	statuses, err := githubList[checkStatus](ctx, g, "/commits/"+pull.Head.SHA+"/statuses")

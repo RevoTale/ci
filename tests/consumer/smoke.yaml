@@ -3,9 +3,9 @@ when:
     ref: refs/tags/v*
 
 steps:
-  # Local-only images built in docs/local-verification.md.
+  # PRs use local images. Release smoke supplies the private digests from the snapshot.
   - name: build-consumer
-    image: "ghcr.io/revotale/ci/buildx:v0.0.0-local"
+    image: "${SMOKE_BUILDX:-ghcr.io/revotale/ci/buildx:v0.0.0-local}"
     pull: false
     depends_on: []
     settings:
@@ -23,7 +23,7 @@ steps:
 
   # Inspect exported metadata without loading an image or publishing a fixture.
   - name: inspect-consumer
-    image: "ghcr.io/revotale/ci/base:v0.0.0-local"
+    image: "${SMOKE_BASE:-ghcr.io/revotale/ci/base:v0.0.0-local}"
     pull: false
     depends_on: [build-consumer]
     commands:

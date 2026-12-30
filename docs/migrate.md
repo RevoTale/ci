@@ -14,6 +14,8 @@ Start with the target repository URL. Prepare a migration PR in that repository.
 
 ## Before adopting UCI
 
+For releases, adapt the [full Woodpecker example](../examples/woodpecker-release/.woodpecker/) using [consumer setup](release.md#consumer-setup). Skip this section if you only need checks.
+
 Check compatibility before replacing your publisher. UCI requires GitHub
 and stable `vX.Y.Z` tags. For images, [choose Linux AMD64, ARM64 or both](release.md#image-platforms).
 Changing the YAML tag filter alone cannot change the accepted version format.
@@ -34,5 +36,5 @@ privileged-step and host-volume permissions disabled.
 
 Use a release with a successful consumer smoke and verified published digests. A GitHub release or an
 existing registry tag alone does not establish this. Local verification can
-prepare the migration while the server is unavailable; it does not verify the
-server allowlist, secrets or publication.
+prepare the migration while the server is unavailable. Verify the allowlist,
+secrets and publication on the server.

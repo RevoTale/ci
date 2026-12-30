@@ -1,0 +1,329 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  push:
+    branches: [main, next-release/main]
+
+permissions:
+  contents: read
+
+# Never discard a pending main push, candidate or tag. PRs have independent VMs.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'uci-release' || github.run_id }}
+  queue: max
+
+jobs:
+  validate:
+    if: github.head_ref != 'next-release/main'
+    runs-on: ubuntu-24.04-arm
+    container: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check formatting and Go fixes
+        run: |
+          git config --system --add safe.directory "$GITHUB_WORKSPACE"
+          task fmt
+          task fix
+          git diff --exit-code -- '*.go'
+      - name: Verify the Woodpecker bootstrap
+        run: |
+          task uci:bootstrap
+          echo '6938994d11cfcedd7e46b2503fe7985d52d4040416b21963ceeef93b0f58efbb  .uci/uci' | sha256sum --check -
+          .uci/uci help
+      - uses: ./.github/actions/bootstrap
+      - name: Require a configured protected push
+        if: github.event_name == 'push'
+        env:
+          ENABLED: ${{ github.repository == 'RevoTale/ci' && github.ref_protected && vars.UCI_RELEASES == 'enabled' }}
+        run: test "$ENABLED" = true
+
+  woodpecker:
+    if: github.head_ref != 'next-release/main'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - *checkout
+      - &cli
+        name: Verify Woodpecker CLI 3.21.0 for Linux ARM64
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o wp.tgz https://github.com/woodpecker-ci/woodpecker/releases/download/v3.21.0/woodpecker-cli_linux_arm64.tar.gz
+          echo '7f44010b207c0c7154c00041cf0a0ae6fc35941fa0a5193e4934b7d3b795df2d  wp.tgz' | sha256sum --check -
+          tar -xzf wp.tgz woodpecker-cli
+      - name: Validate all consumer workflows
+        run: |
+          "$RUNNER_TEMP/woodpecker-cli" --disable-update-check lint --strict \
+            --plugins-privileged=ghcr.io/revotale/ci/buildx \
+            --plugins-privileged=registry.invalid/revotale/ci/buildx examples/woodpecker-release/.woodpecker
+          "$RUNNER_TEMP/woodpecker-cli" --disable-update-check lint --strict \
+            --plugins-privileged=ghcr.io/revotale/ci/buildx \
+            examples/woodpecker.yaml tests/consumer/smoke.yaml examples/checks-dockerfile.yaml
+          "$RUNNER_TEMP/woodpecker-cli" --disable-update-check lint --strict \
+            examples/task-workflow.yaml examples/checks-services.yaml
+
+  checks:
+    name: ${{ matrix.check }}
+    if: github.event_name != 'push' && github.head_ref != 'next-release/main'
+    runs-on: ubuntu-24.04-arm
+    container: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: lint
+            task: lint
+          - check: unit
+            task: test:unit
+    steps:
+      - *checkout
+      - run: env -i PATH="$PATH" HOME="$HOME" task ${{ matrix.task }}
+
+  pr-smoke:
+    name: Native images and Woodpecker smoke
+    if: github.event_name != 'push'
+    needs: [validate, woodpecker, checks]
+    runs-on: ubuntu-24.04-arm
+    env:
+      SMOKE_BASE: ghcr.io/revotale/ci/base:v0.0.0-local
+      SMOKE_BUILDX: ghcr.io/revotale/ci/buildx:v0.0.0-local
+      SMOKE_VERSION: v0.0.0-local
+    steps:
+      - *checkout
+      - *cli
+      - name: Start BuildKit
+        run: &builder >-
+          docker buildx create --use --driver docker-container
+          --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      - uses: ./.github/actions/image
+        with: &base
+          image: base
+          dockerfile: images/go-task/Dockerfile
+          description: Go and Task on Debian Trixie
+      - uses: ./.github/actions/image
+        with: &buildx
+          image: buildx
+          dockerfile: images/buildx/Dockerfile
+          description: Docker Buildx plugin with required RevoTale metadata
+      - &smoke
+        name: Run the Woodpecker consumer with the two local images
+        run: |
+          docker image inspect "$SMOKE_BASE" "$SMOKE_BUILDX" > /dev/null
+          "$RUNNER_TEMP/woodpecker-cli" --disable-update-check exec \
+            --local --repo-path "$GITHUB_WORKSPACE" --backend-engine docker --timeout 20m \
+            --repo RevoTale/ci --pipeline-event tag --commit-sha "$GITHUB_SHA" \
+            --commit-ref "refs/tags/$SMOKE_VERSION" --plugins-privileged "$SMOKE_BUILDX" \
+            --env CI_REPO=RevoTale/ci --env CI_REPO_NAME=ci --env CI_REPO_OWNER=RevoTale \
+            --env "SMOKE_BASE=$SMOKE_BASE" --env "SMOKE_BUILDX=$SMOKE_BUILDX" tests/consumer/smoke.yaml
+
+  protected-checks:
+    if: github.event_name == 'push'
+    needs: [validate, woodpecker]
+    environment: uci-checks
+    runs-on: ubuntu-24.04-arm
+    container: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    permissions: &read
+      contents: read
+      actions: read
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [lint, unit]
+    steps:
+      - *checkout
+      - uses: ./.github/actions/bootstrap
+      - run: git config --system --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Look up a verified result
+        env: &reader
+          UCI_TOKEN: ${{ github.token }}
+          UCI_STORE: ${{ vars.UCI_STORE }}
+          UCI_STORE_USERNAME: ${{ secrets.UCI_READER_USERNAME }}
+          UCI_STORE_PASSWORD: ${{ secrets.UCI_READER_PASSWORD }}
+        run: .uci/ci-release plan ${{ matrix.check }}
+      - run: .uci/ci-release check ${{ matrix.check }}
+      - name: Record success
+        env: &writer
+          UCI_TOKEN: ${{ github.token }}
+          UCI_STORE: ${{ vars.UCI_STORE }}
+          UCI_STORE_USERNAME: ${{ secrets.UCI_STORE_USERNAME }}
+          UCI_STORE_PASSWORD: ${{ secrets.UCI_STORE_PASSWORD }}
+        run: |
+          sha256sum --check .github/actions/bootstrap/controller.sha256
+          .uci/ci-release record ${{ matrix.check }}
+
+  main:
+    needs: protected-checks
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-24.04-arm
+    environment: uci-main
+    steps:
+      - *checkout
+      - uses: ./.github/actions/bootstrap
+      - name: Update the release PR or tag its verified merge
+        env:
+          UCI_TOKEN: ${{ secrets.UCI_FORGE_TOKEN }}
+          UCI_CANDIDATE_OWNER: ${{ vars.UCI_CANDIDATE_OWNER }}
+          UCI_STORE: ${{ vars.UCI_STORE }}
+          UCI_STORE_USERNAME: ${{ secrets.UCI_READER_USERNAME }}
+          UCI_STORE_PASSWORD: ${{ secrets.UCI_READER_PASSWORD }}
+        run: .uci/ci-release main
+
+  pending:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/next-release/main'
+    needs: validate
+    runs-on: ubuntu-24.04-arm
+    environment: uci-candidate
+    steps:
+      - *checkout
+      - uses: ./.github/actions/bootstrap
+      - run: .uci/ci-release pending
+        env:
+          UCI_TOKEN: ${{ secrets.UCI_STATUS_TOKEN }}
+
+  stage:
+    needs: [pending, protected-checks]
+    runs-on: ubuntu-24.04-arm
+    environment: uci-candidate
+    permissions: *read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - *base
+          - *buildx
+    steps:
+      - *checkout
+      - uses: ./.github/actions/bootstrap
+      - name: Verify existing candidate before starting BuildKit
+        id: plan
+        env: *reader
+        run: |
+          .uci/ci-release preflight ${{ matrix.image }}
+          cat .uci/version.env >> "$GITHUB_OUTPUT"
+          printf 'plan=%s\n' "$(cat .uci/build.json)" >> "$GITHUB_OUTPUT"
+      - name: Start BuildKit
+        if: &build fromJSON(steps.plan.outputs.plan).digest == ''
+        run: *builder
+      - uses: ./.github/actions/image
+        if: *build
+        with:
+          image: ${{ matrix.image }}
+          dockerfile: ${{ matrix.dockerfile }}
+          description: ${{ matrix.description }}
+          version: ${{ steps.plan.outputs.CI_COMMIT_TAG }}
+          platforms: ${{ steps.plan.outputs.PLUGIN_PLATFORMS }}
+      - name: Stage the OCI layout or verify reuse
+        env: *writer
+        run: |
+          sha256sum --check .github/actions/bootstrap/controller.sha256
+          .uci/ci-release stage ${{ matrix.image }}
+
+  snapshot:
+    needs: stage
+    runs-on: ubuntu-24.04-arm
+    environment: uci-candidate
+    outputs:
+      images: ${{ steps.snapshot.outputs.images }}
+      version: ${{ steps.snapshot.outputs.CI_COMMIT_TAG }}
+    steps:
+      - *checkout
+      - uses: ./.github/actions/bootstrap
+      - name: Resolve the candidate once
+        id: snapshot
+        env: *reader
+        run: |
+          .uci/ci-release snapshot
+          cat .uci/version.env >> "$GITHUB_OUTPUT"
+          printf 'images=%s\n' "$(cat .uci/images.json)" >> "$GITHUB_OUTPUT"
+          printf 'Review these digests for %s before approving smoke\n\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          cat .uci/images.json >> "$GITHUB_STEP_SUMMARY"
+
+  candidate-smoke:
+    needs: snapshot
+    runs-on: ubuntu-24.04-arm
+    environment: uci-smoke
+    steps:
+      - *checkout
+      - *cli
+      - name: Pull only the selected digests and sign out before smoke
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/pull
+          STORE: ${{ vars.UCI_STORE }}
+          USERNAME: ${{ secrets.UCI_READER_USERNAME }}
+          PASSWORD: ${{ secrets.UCI_READER_PASSWORD }}
+          BASE: ${{ vars.UCI_STORE }}/base@${{ fromJSON(needs.snapshot.outputs.images).base }}
+          BUILDX: ${{ vars.UCI_STORE }}/buildx@${{ fromJSON(needs.snapshot.outputs.images).buildx }}
+          VERSION: ${{ needs.snapshot.outputs.version }}
+        run: |
+          printf '%s' "$PASSWORD" | docker login "${STORE%%/*}" --username "$USERNAME" --password-stdin
+          docker pull "$BASE"
+          docker pull "$BUILDX"
+          docker logout "${STORE%%/*}"
+          printf 'SMOKE_BASE=%s\nSMOKE_BUILDX=%s\nSMOKE_VERSION=%s\n' "$BASE" "$BUILDX" "$VERSION" >> "$GITHUB_ENV"
+      - *smoke
+
+  seal:
+    needs: [snapshot, candidate-smoke]
+    outputs:
+      attempt: ${{ steps.approved.outputs.attempt }}
+    runs-on: ubuntu-24.04-arm
+    environment: uci-candidate
+    permissions: *read
+    steps:
+      - *checkout
+      - uses: ./.github/actions/bootstrap
+      - name: Verify the tested digests against the store and seal
+        env:
+          IMAGES: ${{ needs.snapshot.outputs.images }}
+          UCI_TOKEN: ${{ secrets.UCI_STATUS_TOKEN }}
+          UCI_STORE: ${{ vars.UCI_STORE }}
+          UCI_STORE_USERNAME: ${{ secrets.UCI_STORE_USERNAME }}
+          UCI_STORE_PASSWORD: ${{ secrets.UCI_STORE_PASSWORD }}
+        run: |
+          printf '%s\n' "$IMAGES" > .uci/images.json
+          .uci/ci-release seal
+      - name: Retire superseded candidates
+        env:
+          UCI_TOKEN: ${{ github.token }}
+          UCI_STORE: ${{ vars.UCI_STORE }}
+          UCI_STORE_USERNAME: ${{ secrets.UCI_ARCHIVE_USERNAME }}
+          UCI_STORE_PASSWORD: ${{ secrets.UCI_ARCHIVE_PASSWORD }}
+        run: .uci/ci-release retire
+      - name: Bind the approval to this attempt
+        id: approved
+        run: printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - if: failure()
+        env:
+          UCI_TOKEN: ${{ secrets.UCI_STATUS_TOKEN }}
+        run: .uci/ci-release failure
+
+  # Skipped jobs can satisfy required checks. Reserve this name only for the
+  # active path and run the final decision even after an upstream failure.
+  ready:
+    name: >-
+      ${{ (github.event_name == 'pull_request' && github.head_ref != 'next-release/main' ||
+      github.event_name == 'push' && github.ref == 'refs/heads/next-release/main')
+      && 'ci/ready' || 'Run result' }}
+    if: always() && github.head_ref != 'next-release/main'
+    needs: [validate, woodpecker, checks, pr-smoke, protected-checks, pending, stage, snapshot, candidate-smoke, seal, main]
+    runs-on: ubuntu-24.04-arm
+    permissions: {}
+    steps:
+      - name: Require every job on the selected path
+        env:
+          PASSED: >-
+            ${{ needs.validate.result == 'success' && needs.woodpecker.result == 'success' && (
+              (github.event_name != 'push' &&
+                needs.checks.result == 'success' && needs.pr-smoke.result == 'success') ||
+              (github.event_name == 'push' && needs.protected-checks.result == 'success' && (
+                (github.ref == 'refs/heads/main' && needs.main.result == 'success') ||
+                (github.ref == 'refs/heads/next-release/main' && needs.pending.result == 'success' &&
+                  needs.stage.result == 'success' && needs.snapshot.result == 'success' &&
+                  needs.candidate-smoke.result == 'success' &&
+                  needs.seal.result == 'success' && needs.seal.outputs.attempt == github.run_attempt)))) }}
+        run: test "$PASSED" = true

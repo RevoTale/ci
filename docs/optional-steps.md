@@ -72,8 +72,8 @@ depends_on: [validate]
 Remove references to the moved checks from step-level `depends_on`;
 the workflow dependency now gates all artifact steps.
 Keep validation event filters compatible with the dependent workflows.
-See our [validation workflow](../.woodpecker/validate.yaml) and
-[image matrix](../.woodpecker/image.yaml).
+See the example [validation workflow](../examples/woodpecker-release/.woodpecker/validate.yaml) and
+[image matrix](../examples/woodpecker-release/.woodpecker/image.yaml).
 
 ```mermaid
 flowchart LR

@@ -31,6 +31,10 @@ func (g *GitHub) candidateStatus(ctx context.Context, sha, owner, expected strin
 		return err
 	}
 
+	if g.actions {
+		return g.actionsStatus(ctx, items, sha, owner, expected, mergedAt)
+	}
+
 	latest, err := latestCandidateReports(items, mergedAt)
 	if err != nil {
 		return err
