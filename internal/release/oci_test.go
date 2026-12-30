@@ -2,8 +2,10 @@ package release
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"testing"
@@ -145,12 +147,28 @@ func TestReleaseRequiresConsumerAccess(t *testing.T) {
 	}
 }
 
+// The registry accepted the manifest but only exposes it by digest.
+type digestOnlyStore struct{ *memory.Store }
+
+func (s digestOnlyStore) Tag(ctx context.Context, desc ocispec.Descriptor, _ string) error {
+	if err := s.Store.Tag(ctx, desc, desc.Digest.String()); err != nil {
+		return fmt.Errorf("store manifest by digest: %w", err)
+	}
+
+	return nil
+}
+
 func TestRecordRetry(t *testing.T) {
 	t.Parallel()
 
 	store := memory.New()
 	data := []byte(`{"result":"success"}`)
 	layer := content.NewDescriptorFromBytes(recordType, data)
+
+	unconfirmed, err := putArtifact(t.Context(), digestOnlyStore{store}, "candidate-1", layer, bytes.NewReader(data))
+	if unconfirmed != "" || !errors.Is(err, errOCITag) {
+		t.Fatalf("accepted an unreadable tag: %q, %v", unconfirmed, err)
+	}
 
 	first, err := putArtifact(t.Context(), store, "candidate-1", layer, bytes.NewReader(data))
 	if err != nil {

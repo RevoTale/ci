@@ -3,7 +3,7 @@ when:
     ref: refs/tags/v*
 
 steps:
-  # PRs use local images. Release smoke supplies the private digests from the snapshot.
+  # PRs use local images. Release smoke uses the exact digests from the snapshot.
   - name: build-consumer
     image: "${SMOKE_BUILDX:-ghcr.io/revotale/ci/buildx:v0.0.0-local}"
     pull: false
