@@ -135,6 +135,38 @@ func reuseActionsPR(t *testing.T, steps ...githubExchange) bool {
 	return client.checkedPR(t.Context(), merge, githubTree)
 }
 
+func pullReady() string {
+	return strings.Replace(readyData, "Approved manifest "+statusDigest, "PR #15 on "+later+" tree "+githubTree, 1)
+}
+
+func TestActionsPRRequiresTestedTree(t *testing.T) {
+	t.Setenv(checkBranch, testBase)
+
+	// GitHub removed the PR association from the workflow run after merging #20.
+	run := strings.NewReplacer("next-release/main", "feature", `"push"`, `"pull_request"`,
+		`"id":31415926535`, `"id":31415926535,"pull_requests":[]`).Replace(runData)
+	runs := workflowRuns(run)
+	lint := strings.Replace(readyData, actionsReady, checkLint, 1)
+	unit := strings.Replace(readyData, actionsReady, checkUnit, 1)
+
+	if !reuseActionsPR(t, runs, attemptJobs(1, pullReady(), lint, unit)) {
+		t.Fatal("lost the verified PR result after merge")
+	}
+
+	for _, changed := range []string{
+		readyData,
+		strings.Replace(pullReady(), "PR #15", "PR #16", 1),
+		strings.Replace(pullReady(), later, merge, 1),
+		strings.Replace(pullReady(), githubTree, head, 1),
+		strings.Replace(pullReady(), `"run_attempt":1`, `"run_attempt":2`, 1),
+		strings.Replace(pullReady(), "18:24:59", "18:26:00", 1),
+	} {
+		if reuseActionsPR(t, runs, attemptJobs(1, changed, lint, unit)) {
+			t.Errorf("reused mismatched PR evidence: %s", changed)
+		}
+	}
+}
+
 func TestActionsPRRequiresAllJobs(t *testing.T) {
 	t.Setenv(checkBranch, testBase)
 	t.Setenv(checkOwner, "")
@@ -143,14 +175,14 @@ func TestActionsPRRequiresAllJobs(t *testing.T) {
 	lint := strings.Replace(readyData, actionsReady, checkLint, 1)
 	unit := strings.Replace(readyData, actionsReady, checkUnit, 1)
 
-	if !reuseActionsPR(t, runs, attemptJobs(1, readyData, unit, lint)) {
+	if !reuseActionsPR(t, runs, attemptJobs(1, pullReady(), unit, lint)) {
 		t.Fatal("could not reuse checks for an identical merged tree")
 	}
 
 	for _, jobs := range []githubExchange{
-		attemptJobs(1, readyData, unit), attemptJobs(1, unit, lint), attemptJobs(1, readyData, lint, unit, lint),
-		attemptJobs(1, readyData, lint, strings.Replace(unit, successState, "skipped", 1)),
-		attemptJobs(1, readyData, lint, strings.Replace(unit, "18:25:00", "18:26:00", 1)),
+		attemptJobs(1, pullReady(), unit), attemptJobs(1, unit, lint), attemptJobs(1, pullReady(), lint, unit, lint),
+		attemptJobs(1, pullReady(), lint, strings.Replace(unit, successState, "skipped", 1)),
+		attemptJobs(1, pullReady(), lint, strings.Replace(unit, "18:25:00", "18:26:00", 1)),
 	} {
 		if reuseActionsPR(t, runs, jobs) {
 			t.Fatalf("reused incomplete or ambiguous checks: %s", jobs.response)

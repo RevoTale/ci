@@ -149,7 +149,7 @@ func (g *GitHub) checkedPR(ctx context.Context, sha, tree string) bool {
 	}
 
 	if g.actions {
-		return g.actionsPR(ctx, pull)
+		return g.actionsPR(ctx, pull, tree)
 	}
 
 	statuses, err := githubList[checkStatus](ctx, g, "/commits/"+pull.Head.SHA+"/statuses")

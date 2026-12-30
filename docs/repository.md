@@ -13,7 +13,9 @@ Release PR merge    → verify the approved tree, manifest and exact merge SHA
 vX.Y.Z              → copy by digest → check public pulls → GitHub Release
 ```
 
-A PR tests GitHub’s merge checkout with read-only permissions. Forks must rename a branch called `next-release/main` before opening a PR. A manual **CI** run checks the selected ref. Only protected pushes can prepare candidates. An AI review is optional.
+A PR tests GitHub’s merge checkout with read-only permissions. The final `ci/ready` step records the PR number, base commit and tested Git tree. On merge, UCI reuses lint and unit only when the run, jobs and trees match. Missing or conflicting evidence runs both checks again.
+
+Forks must rename a branch called `next-release/main` before opening a PR. A manual **CI** run checks the selected ref. Only protected pushes can prepare candidates. An AI review is optional.
 
 ## Run a release
 

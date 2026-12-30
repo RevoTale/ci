@@ -131,7 +131,7 @@ func (g *GitHub) actionsStatus(ctx context.Context, sha, digest string, mergedAt
 	}
 
 	ready := passedBeforeMerge(jobs, run, actionsReady, mergedAt)
-	if ready == nil || !ready.approved(run, digest) {
+	if ready == nil || !ready.passedStep(run, approvalPrefix, digest) {
 		return errPlan
 	}
 
@@ -180,17 +180,16 @@ func (job *actionsJob) passed(run *actionsRun) bool {
 		job.Status == actionsCompleted && job.Conclusion == successState && !job.Completed.Before(run.Started)
 }
 
-// Reject an ambiguous, skipped, stale or post-merge approval, even when the
-// surrounding job is green. A retry must attest its own tested manifest.
-func (job *actionsJob) approved(run *actionsRun, digest string) bool {
+// Require a single successful step with the exact result from this attempt.
+func (job *actionsJob) passedStep(run *actionsRun, prefix, value string) bool {
 	found := false
 
 	for _, step := range job.Steps {
-		if !strings.HasPrefix(step.Name, approvalPrefix) {
+		if !strings.HasPrefix(step.Name, prefix) {
 			continue
 		}
 
-		if found || step.Name != approvalPrefix+digest || step.Status != actionsCompleted ||
+		if found || step.Name != prefix+value || step.Status != actionsCompleted ||
 			step.Conclusion != successState || step.Completed.Before(run.Started) || step.Completed.After(job.Completed) {
 			return false
 		}

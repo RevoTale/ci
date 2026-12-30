@@ -23,21 +23,27 @@ jobs:
     if: &ordinary github.head_ref != 'next-release/main'
     runs-on: ubuntu-24.04-arm
     container: ghcr.io/revotale/ci/base:v0.1.8@sha256:c59b01e74acd309c9c775f594917df6d9f8cad93fdfa7f40408aebeb5140f414
+    outputs:
+      tree: ${{ steps.checkout-tree.outputs.tree }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check formatting and Go fixes
+      - name: Identify the checked tree
+        id: checkout-tree
         run: |
           git config --system --add safe.directory "$GITHUB_WORKSPACE"
+          git --no-replace-objects log -1 --format='tree=%T' >> "$GITHUB_OUTPUT"
+      - name: Check formatting and Go fixes
+        run: |
           task fmt
           task fix
           git diff --exit-code -- '*.go'
       - name: Verify the Woodpecker bootstrap
         run: |
           task uci:bootstrap
-          echo 'add3ca8f385f28fee1b22f3e850f0910fdde74b6b086c7ffedfa0f13c4cd74a5  .uci/uci' | sha256sum --check -
+          echo '985dd7d493b69950d76893a80a1d21248d90786ba47acf080f60492326e18b72  .uci/uci' | sha256sum --check -
           .uci/uci help
       - uses: ./.github/actions/bootstrap
       - name: Require a configured protected push
@@ -306,6 +312,8 @@ jobs:
     steps:
       - name: >-
           ${{ needs.seal.outputs.digest && format('Approved manifest {0}', needs.seal.outputs.digest) ||
+          github.event_name == 'pull_request' && format('PR #{0} on {1} tree {2}',
+          github.event.number, github.event.pull_request.base.sha, needs.validate.outputs.tree) ||
           format('Check results for {0}', github.sha) }}
         env:
           PASSED: >-

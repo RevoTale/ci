@@ -4,7 +4,7 @@ labels:
 variables:
   - &install-uci >-
     install -m 0500 .uci/uci /tmp/uci &&
-    echo 'add3ca8f385f28fee1b22f3e850f0910fdde74b6b086c7ffedfa0f13c4cd74a5  /tmp/uci' | sha256sum --check -
+    echo '985dd7d493b69950d76893a80a1d21248d90786ba47acf080f60492326e18b72  /tmp/uci' | sha256sum --check -
 
 when:
   - event: tag
